@@ -626,7 +626,8 @@ class TestDraftMapping extends DraftFixtures {
                         + "e']/@value)",
                 "time_format", "yyyy-MM-dd HH:mm:ss"));
         assertThat(notes(draft)).anyMatch(n -> n.contains("'date' and 'time' are joined")
-                                               && n.contains("the user's to say"));
+                                               && n.contains("asked in draft_translation_mapping's own form")
+                                               && n.contains("don't ask the user yourself"));
         // accept and deny between addresses are Network/Permit and Network/Deny, so nothing is left to decide.
         assertThat(rules(draft).keySet()).containsExactly("permitted", "denied", "other");
         assertThat(generate(mappingOf(draft), SCHEMA, "4.1.0").ok()).isTrue();

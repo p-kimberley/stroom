@@ -248,7 +248,7 @@ final class TimeSources {
     }
 
     // The draft's notes once the zone is chosen: a time's note saying only that it has none dropped, and the rest
-    // kept without what says the zone is the user's to say.
+    // kept without what says the zone is still to be asked.
     private static void answeredZone(final List<Object> notes) {
         final String asked = " " + DraftMapping.NO_ZONE;
         final List<Object> kept = new ArrayList<>();

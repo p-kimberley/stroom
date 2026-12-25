@@ -33,6 +33,7 @@ import stroom.ai.impl.tools.UserQuestions;
 import stroom.ai.impl.tools.catalogue.Catalogue;
 import stroom.ai.impl.tools.catalogue.CatalogueSeed;
 import stroom.ai.impl.tools.catalogue.EventType;
+import stroom.ai.impl.tools.catalogue.Placement;
 import stroom.ai.impl.tools.catalogue.TimelineRoles;
 import stroom.ai.impl.tools.draft.SourceNotes;
 import stroom.ai.impl.tools.generation.Condition;
@@ -590,6 +591,56 @@ class TestCatalogueEventTypesTool {
         final Catalogue kept = SourceNotes.catalogue(notes());
         assertThat(kept.eventType("Export-Report").action()).isNull();
         assertThat(kept.eventType("Authenticate-Logon").action()).isEqualTo("Logon");
+    }
+
+    @Test
+    void aChangeOfActionElementDropsThePlacementsTheNewElementCantHold() {
+        // An Update's After placement kept over a change to Authorise (which has no After) refused the change, and
+        // removing it in the same change was refused too once nothing was placed there: the agent sent the change
+        // again and again, then asked the user how to place what the tool had already said how to.
+        propose(List.of(type("Add-Member", "Update", "high", "export")));
+
+        final Map<String, Object> changed = propose(List.of(Map.of("op", "change", "type_id", "Add-Member",
+                "event_detail", "Authorise", "action", "Modify", "placements", List.of(Map.of("path", "User/Id",
+                        "field", "user")))));
+
+        assertThat(changed).containsEntry("recorded", true).doesNotContainKey("refused");
+        assertThat(changed.get("placements_dropped")).isEqualTo(List.of("Add-Member: placement 'After/Object/Id' "
+                                                                        + "(user) dropped, as EventDetail/Authorise "
+                                                                        + "has no After: place it again under "
+                                                                        + "Authorise if it is wanted"));
+        final EventType kept = SourceNotes.catalogue(notes()).eventType("Add-Member");
+        assertThat(kept.eventDetail()).isEqualTo("Authorise");
+        assertThat(kept.placements()).extracting(Placement::path).containsExactly("User/Id");
+    }
+
+    @Test
+    void aChangeRemovingTheOldElementsPlacementItselfIsRecordedAsSent() {
+        // The agent's own removal of the placement is left to it: one added beside it would find nothing to remove.
+        propose(List.of(type("Add-Member", "Update", "high", "export")));
+
+        final Map<String, Object> changed = propose(List.of(Map.of("op", "change", "type_id", "Add-Member",
+                "event_detail", "Authorise", "action", "Modify", "placements", List.of(
+                        Map.of("path", "After/Object/Id", "remove", true),
+                        Map.of("path", "User/Id", "field", "user")))));
+
+        assertThat(changed).containsEntry("recorded", true).doesNotContainKey("refused")
+                .doesNotContainKey("placements_dropped");
+        assertThat(SourceNotes.catalogue(notes()).eventType("Add-Member").placements())
+                .extracting(Placement::path).containsExactly("User/Id");
+    }
+
+    @Test
+    void aPlacementTheNewActionElementAlsoHoldsIsKeptOverTheChange() {
+        // Only what the new element has no place for is dropped: a View's Object placement stays under Delete.
+        propose(List.of(type("Purge-Records", "View", "high", "purge")));
+
+        final Map<String, Object> changed = propose(List.of(Map.of("op", "change", "type_id", "Purge-Records",
+                "event_detail", "Delete")));
+
+        assertThat(changed).containsEntry("recorded", true).doesNotContainKey("placements_dropped");
+        assertThat(SourceNotes.catalogue(notes()).eventType("Purge-Records").placements())
+                .extracting(Placement::path).containsExactly("Object/Id");
     }
 
     @Test

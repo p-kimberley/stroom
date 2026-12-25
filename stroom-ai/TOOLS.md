@@ -6358,7 +6358,10 @@ first words) where none is given, never a made-up Verb-Object (not
 confirms it; a change of any event type puts a confirmed catch-all back to the user. An `action` given where the
 event type's action element has no Action (View, Send, Create, Move...), or kept by a change to such an element, is
 left out and the proposal applied, said in `actions_left_out` (with the action element an Action like Move names);
-an Action the element doesn't allow (Authorise takes only Request or Modify) is still refused. A `basis` other than the five is refused plainly, naming each and what it
+an Action the element doesn't allow (Authorise takes only Request or Modify) is still refused. A change of
+`event_detail` drops each of the event type's placements the new element has no place for (an Update's
+`After/Group/Name` under Authorise), unless the change itself gives or removes that path, and says which in
+`placements_dropped`; one the new element also holds (`Object/Id` from View to Delete) is kept. A `basis` other than the five is refused plainly, naming each and what it
 is for (not a Pydantic-style enum message). `basis: user_confirmed` is
 refused (only the user's form gives it), but for `drop: true`, the user's word relayed by the agent, which is still
 put to them in the form. Each proposal that can't be applied is in `refused` (its place, TypeId and why: not

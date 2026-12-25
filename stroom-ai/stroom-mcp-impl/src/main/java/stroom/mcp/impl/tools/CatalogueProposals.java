@@ -94,6 +94,7 @@ final class CatalogueProposals {
     private static final String DOUBT = "doubt";
     private static final String EVENT_DETAIL = "event_detail";
     private static final String ACTION = "action";
+    private static final String EVENT_DETAIL_PATH = "EventDetail/";
 
     private CatalogueProposals() {
         // Static only.
@@ -264,6 +265,103 @@ final class CatalogueProposals {
                      + "and description)");
         }
         return new ActionsLeftOut(out, said);
+    }
+
+    /// The proposals with a removal added for each placement of an event type whose action element a change replaces
+    /// that the new element has no place for (an Update's `After/Group/Name` under Authorise, say): otherwise the
+    /// placement, kept over the change, refuses it, and the agent sends the change again and again. A placement the
+    /// change itself gives or removes at that path is left to it, and one the new element also holds is kept.
+    ///
+    /// @param catalogue The catalogue so far.
+    /// @param proposals The proposals, in the order given.
+    /// @param schema    The event-logging schema, or null (nothing dropped).
+    /// @return The proposals as applied, and which placement was dropped from which event type and why, in words.
+    static PlacementsDropped withoutStalePlacements(final Catalogue catalogue,
+                                                    final List<Map<?, ?>> proposals,
+                                                    final EventSchema schema) {
+        if (schema == null) {
+            return new PlacementsDropped(proposals, List.of());
+        }
+        final List<Map<?, ?>> out = new ArrayList<>();
+        final List<String> said = new ArrayList<>();
+        for (final Map<?, ?> proposal : proposals) {
+            final String op = ToolText.str(proposal.get(OP)).strip().toLowerCase(Locale.ROOT);
+            final int at = at(catalogue.eventTypes(), text(proposal.get(TYPE_ID)));
+            final String given = text(proposal.get(EVENT_DETAIL));
+            final String newDetail = given == null
+                    ? ""
+                    : ToolText.strip(given, "/");
+            final EventType existing = CHANGE.equals(op) && at >= 0
+                    ? catalogue.eventTypes().get(at)
+                    : null;
+            // An element the schema doesn't have is refused by the check, with nothing dropped.
+            if (existing == null || newDetail.isEmpty() || !schema.hasPath(EVENT_DETAIL_PATH + newDetail)
+                || newDetail.equals(ToolText.strip(Objects.requireNonNullElse(existing.eventDetail(), ""), "/"))) {
+                out.add(proposal);
+                continue;
+            }
+            final List<Object> placementsGiven = new ArrayList<>(placementsGiven(proposal));
+            final List<String> pathsGiven = placementsGiven.stream()
+                    .filter(entry -> entry instanceof final Map<?, ?> map && map.get(Placement.PATH) != null)
+                    .map(entry -> new Placement(keys((Map<?, ?>) entry)).path())
+                    .toList();
+            final List<Object> removals = new ArrayList<>();
+            for (final Placement placement : existing.placements()) {
+                if (placement.inEventSource() || pathsGiven.contains(placement.path())) {
+                    continue;
+                }
+                final String missing = firstMissing(schema, placement, newDetail);
+                if (missing == null) {
+                    continue;
+                }
+                removals.add(Map.of(Placement.PATH, placement.path(), REMOVE, true));
+                said.add(existing.typeId() + ": placement '" + placement.path() + "'" + (placement.field() == null
+                        ? ""
+                        : " (" + placement.field() + ")") + " dropped, as " + EVENT_DETAIL_PATH
+                         + newDetail + " has no " + missing + ": place it again under " + newDetail
+                         + " if it is wanted");
+            }
+            if (removals.isEmpty()) {
+                out.add(proposal);
+                continue;
+            }
+            removals.addAll(placementsGiven);
+            final Map<Object, Object> without = new LinkedHashMap<>(proposal);
+            without.put(EventType.PLACEMENTS, removals);
+            out.add(without);
+        }
+        return new PlacementsDropped(out, said);
+    }
+
+    // The placements a proposal gives, as a list (one given alone as itself); none where it gives none.
+    private static List<?> placementsGiven(final Map<?, ?> proposal) {
+        final Object placements = proposal.get(EventType.PLACEMENTS);
+        if (placements instanceof final List<?> list) {
+            return list;
+        }
+        return placements instanceof Map<?, ?>
+                ? List.of(placements)
+                : List.of();
+    }
+
+    // The first step of a placement's path below the action element that the new element has no place for, or null
+    // where the whole path is one it has.
+    private static String firstMissing(final EventSchema schema, final Placement placement, final String detail) {
+        final String full = placement.fullPath(detail);
+        if (schema.hasPath(full)) {
+            return null;
+        }
+        final String head = EVENT_DETAIL_PATH + detail + "/";
+        final String[] steps = full.substring(head.length()).split("/");
+        final StringBuilder walked = new StringBuilder(head);
+        for (final String step : steps) {
+            walked.append(step);
+            if (!schema.hasPath(walked.toString())) {
+                return step;
+            }
+            walked.append('/');
+        }
+        return steps[0];
     }
 
     /// The ways of recognising its records that a change's recognised_by dropped from each event type: a change
@@ -706,6 +804,19 @@ final class CatalogueProposals {
 
         /// Copies the lists.
         ActionsLeftOut {
+            proposals = List.copyOf(proposals);
+            said = List.copyOf(said);
+        }
+    }
+
+    /// The proposals with the placements a change of action element leaves no place for removed.
+    ///
+    /// @param proposals The proposals as applied.
+    /// @param said      Which placement was dropped from which event type and why, in words; none when none was.
+    record PlacementsDropped(List<Map<?, ?>> proposals, List<String> said) {
+
+        /// Copies the lists.
+        PlacementsDropped {
             proposals = List.copyOf(proposals);
             said = List.copyOf(said);
         }

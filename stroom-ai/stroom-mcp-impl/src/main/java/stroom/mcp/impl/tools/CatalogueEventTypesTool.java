@@ -194,6 +194,8 @@ class CatalogueEventTypesTool extends AbstractBuiltInTool {
     static final String SIDE_CHECKS_NOT_RUN = "side_checks_not_run";
     // Why a placement put to the user to check wasn't vetted.
     private static final String NOT_VETTED_WHY = "not vetted: the vetting couldn't be had";
+    // The result's key for the placements a change of action element left no place for, dropped.
+    private static final String PLACEMENTS_DROPPED = "placements_dropped";
     // The most of the placements applied for the agent said in one result.
     private static final int MOST_APPLIED_SAID = 80;
     static final String CATCH_ALL_ARG = "catch_all";
@@ -1500,10 +1502,14 @@ class CatalogueEventTypesTool extends AbstractBuiltInTool {
                                          final List<Map<?, ?>> given,
                                          final String section,
                                          final Set<String> ofTypes) {
-        // An Action where the action element has none is left out, said in the result, not refused.
+        // An Action where the action element has none is left out, said in the result, not refused; so is a
+        // placement a change of action element leaves no place for.
+        final EventSchema schema = notes.schemaOrNull(calling.context(), calling.build());
         final CatalogueProposals.ActionsLeftOut leftOut = CatalogueProposals.withoutActions(calling.catalogue(),
-                given, notes.schemaOrNull(calling.context(), calling.build()));
-        final List<Map<?, ?>> proposals = leftOut.proposals();
+                given, schema);
+        final CatalogueProposals.PlacementsDropped stale = CatalogueProposals.withoutStalePlacements(
+                calling.catalogue(), leftOut.proposals(), schema);
+        final List<Map<?, ?>> proposals = stale.proposals();
         // The checks that need no records first: where every proposal is refused by them, no stream is read.
         final StaticRefusals early = staticallyRefused(calling, proposals);
         if (early.all(proposals.size())) {
@@ -1691,6 +1697,16 @@ class CatalogueEventTypesTool extends AbstractBuiltInTool {
         }
         if (!leftOut.said().isEmpty()) {
             result.put("actions_left_out", leftOut.said());
+        }
+        // Said only of the event types whose change was recorded (one refused dropped nothing).
+        final List<String> droppedSaid = recorded
+                ? stale.said().stream()
+                        .filter(said -> applied.typeIds().values().stream()
+                                .anyMatch(typeId -> typeId != null && said.startsWith(typeId + ": ")))
+                        .toList()
+                : List.of();
+        if (!droppedSaid.isEmpty()) {
+            result.put(PLACEMENTS_DROPPED, droppedSaid);
         }
         final String notRecordedWhy = notRecordedWhy(brought, withheld, applied.refused());
         // Kept for the catch-all's turn where the proposals bring problems (a proposal for the uncatalogued records

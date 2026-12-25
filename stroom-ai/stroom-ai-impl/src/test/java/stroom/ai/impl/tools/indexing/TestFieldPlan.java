@@ -139,10 +139,12 @@ class TestFieldPlan {
         final Map<String, Object> body = JsonValues.map(plan.elasticTemplate("stroom-chat-v1", ECS).get("body"));
         final Map<String, Map<String, Object>> fields = TemplateMappings.readMappingFields(body);
 
-        assertThat(fields.get("chat.attachment_url")).containsEntry("type", "keyword")
-                .containsEntry("ignore_above", PlanTemplates.KEYWORD_IGNORE_ABOVE);
+        // Set once on the index, which every keyword and wildcard field without its own takes (ecs@mappings' wildcard
+        // url.original among them), not on each field.
+        assertThat(JsonValues.mapAt(JsonValues.mapAt(JsonValues.mapAt(body, "template"), "settings"), "index"))
+                .isEqualTo(Map.of("mapping", Map.of("ignore_above", PlanTemplates.KEYWORD_IGNORE_ABOVE)));
         assertThat(PlanTemplates.KEYWORD_IGNORE_ABOVE).isEqualTo(8191);
-        // Only keywords: a number, a date or text has none.
+        assertThat(fields.get("chat.attachment_url")).isEqualTo(Map.of("type", "keyword"));
         assertThat(fields.get("StreamId")).doesNotContainKey("ignore_above");
         assertThat(fields.get("@timestamp")).doesNotContainKey("ignore_above");
         assertThat(fields.get("chat.note")).doesNotContainKey("ignore_above");

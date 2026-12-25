@@ -26,6 +26,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -381,4 +382,36 @@ public final class TemplateMappings {
     public record Composed(Map<String, Object> body, List<String> missing) {
 
     }
+
+    /// The `index.mapping.ignore_above` a template's settings give, in any of the forms Elasticsearch takes (nested,
+    /// `index.mapping` or flat): every keyword and wildcard field without an `ignore_above` of its own takes it.
+    ///
+    /// @param settings A template's settings, or null.
+    /// @return The limit, or empty for none (or one that isn't a whole number).
+    public static Optional<Integer> indexIgnoreAbove(final Map<?, ?> settings) {
+        if (settings == null) {
+            return Optional.empty();
+        }
+        Object value = settings.get("index.mapping.ignore_above");
+        if (value == null && settings.get("index") instanceof final Map<?, ?> index) {
+            value = index.get("mapping.ignore_above");
+            if (value == null && index.get("mapping") instanceof final Map<?, ?> mapping) {
+                value = mapping.get("ignore_above");
+            }
+        }
+        if (value == null && settings.get("index.mapping") instanceof final Map<?, ?> mapping) {
+            value = mapping.get("ignore_above");
+        }
+        if (value instanceof final Number number) {
+            return Optional.of(number.intValue());
+        }
+        try {
+            return value == null
+                    ? Optional.empty()
+                    : Optional.of(Integer.parseInt(String.valueOf(value).strip()));
+        } catch (final NumberFormatException e) {
+            return Optional.empty();
+        }
+    }
+
 }

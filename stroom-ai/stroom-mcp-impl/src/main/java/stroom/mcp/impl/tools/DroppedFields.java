@@ -170,8 +170,8 @@ final class DroppedFields {
         return switch (field.cause()) {
             case MALFORMED -> "A type clash: the index maps it as " + field.type() + ", and these documents' values "
                               + "aren't one (dropped by index.mapping.ignore_malformed)." + below;
-            case TOO_LONG -> "Too long: the index maps it as " + field.type() + " with ignore_above, and these "
-                             + "documents' values are longer.";
+            case TOO_LONG -> "Too long: the index maps it as " + field.type() + " with ignore_above (its own, or "
+                             + "the index's index.mapping.ignore_above), and these documents' values are longer.";
             case PAST_FIELD_LIMIT -> "Past the field limit: the index doesn't map it, as it arrived after the "
                                      + "index's index.mapping.total_fields.limit (1,000 by default) was reached "
                                      + "(dropped by index.mapping.total_fields.ignore_dynamic_beyond_limit)." + below;
@@ -186,8 +186,9 @@ final class DroppedFields {
                       + "correct the translation where the value is wrong; then reindex."
                     : "Name it in the plan as a field of its own with an explicit type every value fits (e.g. "
                       + "keyword), or correct the translation where the value is wrong; then reindex.";
-            case TOO_LONG -> "Raise the field's ignore_above in the index template, or map it as text; then "
-                             + "reindex.";
+            case TOO_LONG -> "Raise the field's ignore_above in the index template (or index.mapping.ignore_above, "
+                             + "which every keyword and wildcard field without its own takes), or map it as text; "
+                             + "then reindex into a new index (the setting is read when an index is made).";
             case PAST_FIELD_LIMIT -> "Raise index.mapping.total_fields.limit in the index template, or write fewer "
                                      + "names (map the varying names' Data more narrowly); then reindex.";
             case UNKNOWN -> "Read the field's mapping (GET <index>/_mapping/field/" + field.name() + ") to see "

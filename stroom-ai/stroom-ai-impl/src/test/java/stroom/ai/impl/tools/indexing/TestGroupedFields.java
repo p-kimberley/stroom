@@ -127,8 +127,7 @@ class TestGroupedFields {
         // Its template maps it as an object, not nested.
         final Map<String, Object> template = PlanTemplates.elasticTemplate(grouped.plan(), "mail", null, false, null);
         assertThat(String.valueOf(template)).doesNotContain("nested")
-                .contains("user={properties={id={type=keyword, ignore_above=8191}, domain={type=keyword, "
-                          + "ignore_above=8191}}}");
+                .contains("user={properties={id={type=keyword}, domain={type=keyword}}}");
     }
 
     @Test

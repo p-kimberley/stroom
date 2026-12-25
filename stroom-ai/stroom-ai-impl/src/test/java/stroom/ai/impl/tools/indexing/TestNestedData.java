@@ -290,18 +290,21 @@ class TestNestedData {
 
         assertThat(template)
                 .contains("\"additional_details\": {\"type\": \"object\", \"dynamic\": true, \"subobjects\": false}")
-                .contains("\"settings\": {\"index\": {\"mapping\": {\"ignore_malformed\": true, \"total_fields\": "
-                          + "{\"ignore_dynamic_beyond_limit\": true}}}}")
+                .contains("\"settings\": {\"index\": {\"mapping\": {\"ignore_above\": 8191, "
+                          + "\"ignore_malformed\": true, "
+                          + "\"total_fields\": {\"ignore_dynamic_beyond_limit\": true}}}}")
                 .contains("\"date_detection\": true")
                 .contains("{\"nested_data_after.additional_details\": {\"path_match\": \"after.additional_details.*\", "
                           + "\"match_mapping_type\": \"string\", \"mapping\": {\"type\": \"keyword\", "
                           + "\"ignore_above\": 1024}}}")
                 .doesNotContain("numeric_detection")
                 .doesNotContain("flattened");
-        // A plan without one is mapped as before: no guards, no dynamic templates.
+        // A plan without one has no guards and no dynamic templates: its settings hold only ignore_above.
         final FieldPlan without = plan.withFields(plan.fields().subList(0, 3));
         assertThat(ToolJson.dumps(without.elasticTemplate("x", null, false, null)))
-                .doesNotContain("settings")
+                .contains("\"settings\": {\"index\": {\"mapping\": {\"ignore_above\": 8191}}}")
+                .doesNotContain("ignore_malformed")
+                .doesNotContain("total_fields")
                 .doesNotContain("dynamic_templates")
                 .doesNotContain("date_detection");
     }

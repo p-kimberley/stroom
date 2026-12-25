@@ -721,7 +721,8 @@ class TestIndexTemplateTools {
                                                                                             + "indexing'");
         assertThat(String.valueOf(shown.get("dev_tools"))).contains("\"email\": {\"properties\": {\"subject\": "
                                                                     + "{\"type\": \"text\"}}}",
-                "\"user\": {\"properties\": {\"name\": {\"type\": \"keyword\", \"ignore_above\": 8191}}}");
+                "\"user\": {\"properties\": {\"name\": {\"type\": \"keyword\"}}}",
+                "\"ignore_above\": 8191");
     }
 
     @Test

@@ -23,10 +23,15 @@ import java.util.Map;
 /// A field plan's Elasticsearch index template ([FieldPlan#elasticTemplate]).
 final class PlanTemplates {
 
-    /// A planned keyword field's `ignore_above`: Elasticsearch refuses a document whose keyword term is over 32,766
-    /// UTF-8 bytes, which 8,191 characters can't be (four bytes a character at most); a longer value (a data URI, a
-    /// form body) is kept in `_source`, unindexed, rather than the document refused.
+    /// A planned template's `index.mapping.ignore_above`, which every keyword and wildcard field without one of its
+    /// own takes: Elasticsearch refuses a document whose keyword term is over 32,766 UTF-8 bytes, which 8,191
+    /// characters can't be (four bytes a character at most); a longer value (a data URI, a form body) is kept in
+    /// `_source`, unindexed, rather than the document refused. Set once on the index rather than on each field, so a
+    /// field ecs@mappings maps by its name (a wildcard `url.original`, say) is covered too. Not on an open index:
+    /// it is read when an index is made.
     public static final int KEYWORD_IGNORE_ABOVE = 8191;
+    /// The index setting holding [#KEYWORD_IGNORE_ABOVE].
+    static final String IGNORE_ABOVE_SETTING = "ignore_above";
     // A dynamic field's strings' ignore_above: as ecs@mappings' keywords.
     private static final int DYNAMIC_IGNORE_ABOVE = 1024;
     // The name of a dynamic field's template for its strings, before the field's name.
@@ -64,10 +69,10 @@ final class PlanTemplates {
             }
             if (!plan.subobjects()) {
                 // Each dotted name is a field of its own.
-                properties.put(field.name(), typed(field));
+                properties.put(field.name(), typed(field, false));
                 continue;
             }
-            put(properties, field.name(), typed(field));
+            put(properties, field.name(), typed(field, false));
         }
         // ecs@mappings is dynamic templates: they map a field only as a document brings it, so dynamic mapping is
         // on. With it off, as before, the component mapped nothing, and every field had to be mapped here.
@@ -106,26 +111,39 @@ final class PlanTemplates {
         // every record has its time.
         body.put("data_stream", new LinkedHashMap<>());
         final Map<String, Object> template = new LinkedHashMap<>();
-        if (!dynamic.isEmpty()) {
-            template.put("settings", dynamicGuards());
-        }
+        template.put("settings", settings(!dynamic.isEmpty()));
         template.put("mappings", mappings);
         body.put("template", template);
         out.put("body", body);
         return out;
     }
 
-    /// The settings that keep a document whatever its dynamic fields' names bring: `ignore_malformed`, so a value its
-    /// name's type can't take (a name first seen as a number, later as text) is left unindexed, listed in the
-    /// document's `_ignored`, rather than the document refused; `total_fields.ignore_dynamic_beyond_limit`, so a new
-    /// name past the index's field limit is left unindexed (also in `_ignored`) rather than the document refused. They
-    /// are index settings: a malformed value of any field is dropped the same way.
-    ///
-    /// @return `{index: {mapping: {ignore_malformed: true, total_fields: {ignore_dynamic_beyond_limit: true}}}}`.
-    static Map<String, Object> dynamicGuards() {
+    // The index settings: ignore_above for every keyword and wildcard field, and with dynamic fields their guards.
+    private static Map<String, Object> settings(final boolean dynamic) {
+        final Map<String, Object> mapping = new LinkedHashMap<>();
+        mapping.put(IGNORE_ABOVE_SETTING, KEYWORD_IGNORE_ABOVE);
+        if (dynamic) {
+            mapping.putAll(guards());
+        }
+        return indexMapping(mapping);
+    }
+
+
+    // The settings that keep a document whatever its dynamic fields' names bring, as index.mapping settings:
+    // ignore_malformed, so a value its name's type can't take (a name first seen as a number, later as text) is left
+    // unindexed, listed in the document's _ignored, rather than the document refused; and
+    // total_fields.ignore_dynamic_beyond_limit, so a new name past the index's field limit is left unindexed (also in
+    // _ignored) rather than the document refused. They are index settings: a malformed value of any field is dropped
+    // the same way.
+    private static Map<String, Object> guards() {
         final Map<String, Object> mapping = new LinkedHashMap<>();
         mapping.put("ignore_malformed", true);
         mapping.put("total_fields", new LinkedHashMap<>(Map.of("ignore_dynamic_beyond_limit", true)));
+        return mapping;
+    }
+
+    // {index: {mapping: ...}}.
+    private static Map<String, Object> indexMapping(final Map<String, Object> mapping) {
         final Map<String, Object> settings = new LinkedHashMap<>();
         settings.put("index", new LinkedHashMap<>(Map.of("mapping", mapping)));
         return settings;
@@ -160,11 +178,13 @@ final class PlanTemplates {
         node.put(parts[parts.length - 1], spec);
     }
 
-    private static Map<String, Object> typed(final PlannedField field) {
+    // A field's mapping; a keyword's ignore_above is the index's, except where told to put it on the field (a
+    // discovery index, which keeps its own per-field limits).
+    private static Map<String, Object> typed(final PlannedField field, final boolean ownIgnoreAbove) {
         final Map<String, Object> spec = new LinkedHashMap<>();
         final String type = FieldPlans.ELASTIC.get(field.type());
         spec.put("type", type);
-        if ("keyword".equals(type)) {
+        if (ownIgnoreAbove && "keyword".equals(type)) {
             spec.put("ignore_above", KEYWORD_IGNORE_ABOVE);
         }
         if (field.isConstant()) {
@@ -209,7 +229,7 @@ final class PlanTemplates {
         strings.put("mapping", keyword);
         mappings.put("dynamic_templates", List.of(new LinkedHashMap<>(Map.of("strings_as_keywords", strings))));
         final Map<String, Object> properties = new LinkedHashMap<>();
-        plan.fields().forEach(field -> properties.put(field.name(), typed(field)));
+        plan.fields().forEach(field -> properties.put(field.name(), typed(field, true)));
         mappings.put("properties", properties);
         final Map<String, Object> template = new LinkedHashMap<>();
         template.put("settings", settings);

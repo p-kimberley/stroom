@@ -11309,7 +11309,7 @@ an action the sample didn't hold fills it too (`PlanSources.anyActionData`; said
 organization.id a union of five actions' Data). Without an example, a field the tool names of its own accord (not
 the profile's, not `extra_fields`) is typed by what the Events hold (`PlanSources.typedByValues`): an Email's or a
 Chat's `Content`, or any value read longer than 1,024 characters, as `text` (searchable by word, indexed whatever its
-length, unlike a keyword with ignore_above 8191); whole numbers only, at least
+length, unlike a keyword past the index's ignore_above, 8191); whole numbers only, at least
 5 different ones read, as `long` (a measure such as a size; fewer is a code, kept keyword). The event's action element (Alert, Authenticate, Process, Update;
 not Network, not Data) adds up to 20 fields of its own by default, as they are wanted every time; under ECS
 these go under the first `custom_namespaces` entry (default: one named after the index), not a top-level group per
@@ -12048,7 +12048,9 @@ doc lists the fields it indexes), or one whose documents or template can't be re
 check again in a minute or two. On Elasticsearch, `dropped_fields` (`DroppedFields`, read through the core
 `ElasticIgnoredFields`, as the user) lists the fields Elasticsearch left unindexed in the streams' documents (their
 `_ignored`): each with how many documents dropped it, why (a type clash, a keyword past `ignore_above`, or a name past
-the field limit, from the field's mapping) and the fix (map its type explicitly in the plan; raise `ignore_above`;
+the field limit, from the field's mapping, a keyword or wildcard field without its own `ignore_above` taking the
+index's `index.mapping.ignore_above`) and the fix (map its type explicitly in the plan; raise
+`index.mapping.ignore_above` and reindex into a new index;
 raise `index.mapping.total_fields.limit`). It fails the run only where a field the plan names was dropped in every
 document read (`blocking`); otherwise it is a finding for the user. A read that fails is said, never fails the run.
 
@@ -13058,8 +13060,12 @@ them in.
   the golden discovery plans pin it to the byte. 103 golden plan/XSLT pairs
   (`stroom-ai-impl` test resources `golden/indexing`) must be written to the byte (`TestFieldPlanGolden`).
 * **`PlanTemplates`**: a plan's Elasticsearch index template (`FieldPlan.elasticTemplate`), mapping a field of
-  objects as its items. A planned keyword field has `ignore_above: 8191` (`PlanTemplates.KEYWORD_IGNORE_ABOVE`): Elasticsearch refuses a document whose keyword term is over 32,766 bytes, so a
-  longer value (a data URI, a form body) is kept in `_source` unindexed; dynamic and discovery strings keep 1024. An
+  objects as its items. The template's settings hold
+  `index.mapping.ignore_above: 8191` (`PlanTemplates.KEYWORD_IGNORE_ABOVE`), so every keyword field without its own
+  limit, planned or added by hand later, has it: Elasticsearch refuses a document whose keyword term is over 32,766
+  bytes, so a longer value (a data URI, a form body) is kept in `_source` unindexed. A template built from an example
+  keeps the example's own `index.mapping.ignore_above` (`FromExample`); dynamic and discovery strings keep a per-field
+  1024. An
   ECS field mapped so is still left to `ecs@mappings` (`EcsSchema.mappedAsComponent` takes either).
 * **`EcsSchema`**: the Elastic Common Schema as Elastic publishes it (`conventions/ecs_fields.json`) and what
   `ecs@mappings` maps otherwise (`ecs_component.json`, measured against a real Elasticsearch), bundled with the agent

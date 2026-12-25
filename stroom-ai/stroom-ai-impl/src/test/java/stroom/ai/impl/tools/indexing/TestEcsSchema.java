@@ -238,8 +238,10 @@ class TestEcsSchema {
         // message is left to it too: the component maps it as match_only_text, which Stroom lists as text (#5878).
         assertThat(properties).containsOnlyKeys("StreamId", "source", "gen_ai", "acme");
         assertThat(((Map<String, Object>) properties.get("source")).get("properties"))
-                .isEqualTo(Map.of("port", Map.of("type", "keyword", "ignore_above",
-                        PlanTemplates.KEYWORD_IGNORE_ABOVE)));
+                .isEqualTo(Map.of("port", Map.of("type", "keyword")));
+        // Its ignore_above is the index's, which the fields ecs@mappings maps without one of their own take too.
+        assertThat(TemplateMappings.indexIgnoreAbove(JsonValues.mapOrEmpty(JsonValues.mapAt(body, "template")
+                .get("settings")))).contains(PlanTemplates.KEYWORD_IGNORE_ABOVE);
         assertThat(TemplateMappings.readMapping(mappings).fields().get("gen_ai.usage.input_tokens"))
                 .isEqualTo(Map.of("type", "long"));
         // Every field mapped, for a template built from the user's example (which says what it is composed of).

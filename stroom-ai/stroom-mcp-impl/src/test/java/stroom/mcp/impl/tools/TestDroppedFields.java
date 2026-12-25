@@ -66,7 +66,8 @@ class TestDroppedFields {
         assertThat((String) fields.get(0).get("fix")).contains("Name it in the plan as a field of its own with an "
                                                                + "explicit type");
         assertThat((String) fields.get(1).get("why")).contains("Too long", "ignore_above");
-        assertThat((String) fields.get(1).get("fix")).contains("Raise the field's ignore_above");
+        assertThat((String) fields.get(1).get("fix")).contains("Raise the field's ignore_above",
+                "index.mapping.ignore_above");
         assertThat((String) fields.get(2).get("why")).contains("Past the field limit",
                 "index.mapping.total_fields.limit");
         assertThat((String) fields.get(2).get("fix")).contains("Raise index.mapping.total_fields.limit");

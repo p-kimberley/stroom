@@ -171,8 +171,8 @@ class TestToolGroups {
 
     @Test
     void groupsUsedSinceABuildStartedStayOnUntilItIsPromoted() {
-        // A build that went quiet for a few questions (forms answered, say) would otherwise lose its tools and turn them
-        // on again.
+        // A build that went quiet for a few questions (forms answered, say) would otherwise lose its tools and turn
+        // them on again.
         final AiDao aiDao = Mockito.mock(AiDao.class);
         final List<AiChatMessage> chat = new ArrayList<>(List.of(
                 message(1, 10, AiMessageType.USER_MESSAGE, "before"),

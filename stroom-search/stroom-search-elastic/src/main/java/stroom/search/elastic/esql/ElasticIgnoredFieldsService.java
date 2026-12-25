@@ -32,13 +32,16 @@ import stroom.util.shared.NullSafe;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.mapping.Property;
 import co.elastic.clients.elasticsearch.indices.GetFieldMappingResponse;
-import co.elastic.clients.elasticsearch.indices.get_field_mapping.TypeFieldMappings;
+import co.elastic.clients.transport.endpoints.BinaryEndpoint;
+import co.elastic.clients.transport.endpoints.BinaryResponse;
 import jakarta.inject.Inject;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -68,6 +71,8 @@ public class ElasticIgnoredFieldsService implements ElasticIgnoredFields {
     static final String FIELDS = "fields";
     /// The filter aggregation's name in the body.
     static final String ANY = "any";
+    /// The index setting a keyword or wildcard field without an `ignore_above` of its own takes.
+    static final String INDEX_IGNORE_ABOVE = "index.mapping.ignore_above";
     // One document: one cluster; a time field only where a time range is given, checked here.
     private static final ElasticDocs.Rules RULES = new ElasticDocs.Rules(null,
             "the fields left unindexed are read from one cluster", null);
@@ -260,29 +265,80 @@ public class ElasticIgnoredFieldsService implements ElasticIgnoredFields {
                     e.getMessage()), e);
             return Map.of();
         }
+        final Map<String, Integer> indexLimits = indexIgnoreAbove(client, indexName);
         final Map<String, Mapped> out = new LinkedHashMap<>();
-        for (final TypeFieldMappings index : response.fieldMappings().values()) {
-            index.mappings().forEach((name, mapping) -> mapping.mapping().values().stream()
-                    .findFirst()
-                    .ifPresent(property -> out.putIfAbsent(name, mapped(property))));
-        }
+        response.fieldMappings().forEach((index, fields) -> fields.mappings().forEach((name, mapping) ->
+                mapping.mapping().values().stream()
+                        .findFirst()
+                        .ifPresent(property -> out.putIfAbsent(name, mapped(property, indexLimits.get(index))))));
         names.forEach(name -> out.putIfAbsent(name, Mapped.NONE));
         return out;
     }
 
-    private static Mapped mapped(final Property property) {
+    // A field's mapping; a keyword or wildcard without an ignore_above of its own takes the index's (a flattened field
+    // doesn't).
+    static Mapped mapped(final Property property, final Integer indexIgnoreAbove) {
         final String type = property._kind().jsonValue();
         final Integer ignoreAbove;
         if (property.isKeyword()) {
-            ignoreAbove = property.keyword().ignoreAbove();
+            ignoreAbove = Objects.requireNonNullElse(property.keyword().ignoreAbove(), indexIgnoreAbove);
         } else if (property.isWildcard()) {
-            ignoreAbove = property.wildcard().ignoreAbove();
+            ignoreAbove = Objects.requireNonNullElse(property.wildcard().ignoreAbove(), indexIgnoreAbove);
         } else if (property.isFlattened()) {
             ignoreAbove = property.flattened().ignoreAbove();
         } else {
             ignoreAbove = null;
         }
         return new Mapped(type, ignoreAbove);
+    }
+
+    // Each concrete index's index.mapping.ignore_above, as set or by default (8191 for a logsdb index); none where
+    // it can't be read, or where it is unlimited, as for a standard index by default.
+    private static Map<String, Integer> indexIgnoreAbove(final ElasticsearchClient client, final String indexName) {
+        final String path = ElasticKeyStreamsService.indexPath(indexName) + "/_settings/" + INDEX_IGNORE_ABOVE;
+        final BinaryEndpoint<String> endpoint = new BinaryEndpoint<>(
+                "es/stroom.index_ignore_above",
+                r -> "GET",
+                r -> path,
+                r -> Map.of(),
+                r -> Map.of("include_defaults", "true", "flat_settings", "true"),
+                r -> Map.of(),
+                false,
+                null);
+        try (final BinaryResponse response = client._transport().performRequest("", endpoint,
+                client._transportOptions());
+                final InputStream content = response.content()) {
+            return ignoreAboveSettings(MAPPER.readTree(content));
+        } catch (final IOException | RuntimeException e) {
+            LOGGER.debug(() -> LogUtil.message("Unable to read {} of {}: {}", INDEX_IGNORE_ABOVE, indexName,
+                    e.getMessage()), e);
+            return Map.of();
+        }
+    }
+
+    /// Reads each index's `index.mapping.ignore_above` from Elasticsearch's answer to `_settings` (flat, with
+    /// defaults): the index's own setting, else its default.
+    ///
+    /// @param response The answer.
+    /// @return The limits by concrete index; none for an index whose limit is unlimited or unreadable.
+    static Map<String, Integer> ignoreAboveSettings(final JsonNode response) {
+        final Map<String, Integer> limits = new LinkedHashMap<>();
+        response.properties().forEach(entry -> {
+            final JsonNode set = entry.getValue().path("settings").path(INDEX_IGNORE_ABOVE);
+            final JsonNode value = set.isMissingNode()
+                    ? entry.getValue().path("defaults").path(INDEX_IGNORE_ABOVE)
+                    : set;
+            try {
+                final long limit = Long.parseLong(value.asString("").strip());
+                if (limit < Integer.MAX_VALUE) {
+                    limits.put(entry.getKey(), (int) limit);
+                }
+            } catch (final NumberFormatException e) {
+                LOGGER.debug(() -> LogUtil.message("{} of {} isn't a number: {}", INDEX_IGNORE_ABOVE,
+                        entry.getKey(), value));
+            }
+        });
+        return limits;
     }
 
     private static Reason reason(final ElasticDocs.Problem problem) {

@@ -54,6 +54,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -188,6 +189,43 @@ class TestElasticIgnoredFieldsService {
                 .contains("changes.BrowserVersion")
                 .contains("message.keyword")
                 .contains("changes.Extra");
+    }
+
+    @Test
+    void aKeywordWithoutItsOwnIgnoreAboveTakesTheIndexSetting() {
+        // index.mapping.ignore_above set on the index (or a logsdb index's default): a keyword without one of its own
+        // left out was too long, not malformed; a flattened field doesn't take it.
+        stubSearch("""
+                {"took": 1, "timed_out": false, "hits": {"total": {"value": 9, "relation": "eq"}, "hits": []},
+                 "aggregations": {"fields": {"sum_other_doc_count": 0, "buckets": [
+                   {"key": "url.original", "doc_count": 3}, {"key": "labels", "doc_count": 1}]},
+                 "any": {"doc_count": 4}}}""");
+        stubMapping(200, """
+                {".ds-events-2026.01.01-000001": {"mappings": {
+                   "url.original": {"full_name": "url.original", "mapping": {"original": {"type": "keyword"}}},
+                   "labels": {"full_name": "labels", "mapping": {"labels": {"type": "flattened"}}}}}}""");
+        ELASTIC.stubFor(WireMock.get(WireMock.urlPathEqualTo("/events/_settings/index.mapping.ignore_above"))
+                .willReturn(ElasticWireMock.elasticResponse(200, """
+                        {".ds-events-2026.01.01-000001": {"settings": {"index.mapping.ignore_above": "8191"},
+                          "defaults": {}}}""")));
+
+        final Result result = service.read(Request.ofStreams(EVENTS, List.of()));
+
+        assertThat(result.fields()).containsExactly(
+                new Field("url.original", 3, Cause.TOO_LONG, "keyword"),
+                new Field("labels", 1, Cause.MALFORMED, "flattened"));
+    }
+
+    @Test
+    void theIndexIgnoreAboveIsTheSettingElseItsDefaultAndUnlimitedIsNone() {
+        final JsonNode settings = MAPPER.readTree("""
+                {"set": {"settings": {"index.mapping.ignore_above": "2048"}, "defaults": {}},
+                 "logsdb": {"settings": {}, "defaults": {"index.mapping.ignore_above": "8191"}},
+                 "standard": {"settings": {}, "defaults": {"index.mapping.ignore_above": "2147483647"}},
+                 "odd": {"settings": {"index.mapping.ignore_above": "lots"}}}""");
+
+        assertThat(ElasticIgnoredFieldsService.ignoreAboveSettings(settings))
+                .containsExactly(Map.entry("set", 2048), Map.entry("logsdb", 8191));
     }
 
     @Test

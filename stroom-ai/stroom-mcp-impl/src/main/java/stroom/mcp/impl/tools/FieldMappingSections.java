@@ -629,10 +629,16 @@ class FieldMappingSections {
         if (agreed == null) {
             return Map.of();
         }
+        final Map<String, Object> body = templateBody(agreed);
+        // A keyword or wildcard field without its own takes the index's index.mapping.ignore_above.
+        final Optional<Integer> indexLimit = TemplateMappings.indexIgnoreAbove(JsonValues.mapOrEmpty(
+                JsonValues.mapOrEmpty(body.get("template")).get("settings")));
         final Map<String, Integer> limits = new LinkedHashMap<>();
-        TemplateMappings.readMappingFields(templateBody(agreed)).forEach((field, spec) -> {
+        TemplateMappings.readMappingFields(body).forEach((field, spec) -> {
             if (spec.get("ignore_above") instanceof final Number limit) {
                 limits.put(field, limit.intValue());
+            } else if (Set.of("keyword", "wildcard").contains(spec.get("type")) && indexLimit.isPresent()) {
+                limits.put(field, indexLimit.get());
             }
         });
         return limits;

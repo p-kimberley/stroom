@@ -185,7 +185,6 @@ class TemplateReviews {
                                                      + destination.get("index name") + "' (cluster "
                                                      + destination.get("cluster") + ")",
                         summary(name, body)).boundTo(devTools));
-        memory.agreedInCall(call.id(), devTools);
         final Map<String, Object> agreed = new LinkedHashMap<>();
         agreed.put("name", name);
         agreed.put("index", destination.get("index name"));
@@ -525,7 +524,7 @@ class TemplateReviews {
         withCommitAction(result, new DocRef(PipelineDoc.TYPE, pipelineUuid), name, destination);
         // Kept for the session, so check_index_template can be given its review id rather than the template.
         memory.showTemplate(devTools);
-        showCommitRequest(call, context, action, devTools, cluster, memory.wasAgreedInCall(call.id(), devTools));
+        showCommitRequest(call, context, action, devTools, cluster);
         final String check = ToolName.CHECK_INDEX_TEMPLATE.id() + " with reviewed='" + Consent.reviewId(devTools)
                              + "' and events_stream_ids=" + streamIds;
         final String agreed = "The user agreed this index template; it is kept with the pipeline. Its request "
@@ -652,23 +651,19 @@ class TemplateReviews {
 
     // In Stroom AI's chat, the request for the cluster admin to copy right above the question whether it is
     // committed, so it can be committed before the user answers: the call's steps card only comes with its result,
-    // after the answer. Where the template was agreed in this call, its request is right above already, and is only
-    // pointed to.
+    // after the answer. Shown even where the template was agreed in this call: the request in the template's own
+    // table, further up, is easily missed.
     private static void showCommitRequest(final ToolCall call,
                                           final ToolCallContext context,
                                           final String action,
                                           final String devTools,
-                                          final Object cluster,
-                                          final boolean shownAbove) {
+                                          final Object cluster) {
         if (NullSafe.isBlankString(devTools) || !context.userQuestions().canShow()) {
             return;
         }
         context.userQuestions().show(action, call.id(), "commit-request-" + Consent.reviewId(devTools),
-                "### Commit the index template\n\n" + (shownAbove
-                        ? "For the cluster admin to run the index template's request above in Dev Tools on cluster "
-                          + cluster + ", then answer below."
-                        : "For the cluster admin to run in Dev Tools on cluster " + cluster + ", then answer below:"
-                          + "\n\n```\n" + devTools.strip() + "\n```"));
+                "### Commit the index template\n\nFor the cluster admin to run in Dev Tools on cluster " + cluster
+                + ", then answer below:\n\n```\n" + devTools.strip() + "\n```");
     }
 
     /// The agreed template's request, shown for the cluster admin to copy.

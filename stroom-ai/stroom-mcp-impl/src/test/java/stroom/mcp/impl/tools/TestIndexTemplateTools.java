@@ -257,10 +257,12 @@ class TestIndexTemplateTools {
         // Then the request for the cluster admin to copy, right above the question whether it is committed, in the
         // tool's own form: copied and committed before the answer, not only on the steps card after it.
         assertThat(user.chat()).hasSize(4);
-        // Agreed in this call, its request is right above: pointed to, not shown a second time.
-        assertThat(user.chat().get(2)).isEqualTo("table: ### Commit the index template\n\nFor the cluster admin to "
-                                                 + "run the index template's request above in Dev Tools on cluster "
-                                                 + "ES_DEV, then answer below.");
+        // Agreed in this call, its request is shown again right above the question: the template's own table, further
+        // up, is easily missed.
+        assertThat(user.chat().get(2)).startsWith("table: ### Commit the index template\n\nFor the cluster admin to "
+                                                  + "run in Dev Tools on cluster ES_DEV, then answer below:\n\n"
+                                                  + "```\nPUT _index_template/ecs-acme-v2\n{")
+                .endsWith("\n```");
         assertThat(user.chat().getLast()).startsWith("form: " + COMMIT_QUESTION);
         assertThat(user.chat().getFirst()).startsWith("table: ### Index template\n\nIndex template 'ecs-acme-v2', as a "
                                                       + "Dev Tools request")

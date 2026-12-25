@@ -230,16 +230,51 @@ class TestEventSourceForm {
                 .containsExactly("System/Environment", "Generator", "Device/HostName");
         assertThat(plan.fromRecords()).containsExactly("Device/IPAddress from 'ip'");
         final EventSourceForm.Row host = row(plan, "Device/HostName");
-        // A record field and a header for one element: field, else the header, proposed; then each alone.
+        // A record field and a header for one element: field, else the header, proposed; then each alone, the header
+        // missing from some parts also with its commonest value where it is missing.
         assertThat(host.options()).extracting(EventSourceForm.Option::label).containsExactly(
                 "Record field 'host', else header 'Hostname'", "Record field 'host'",
-                "Header 'Hostname': web01, in 13 of 15 parts");
+                "Header 'Hostname': web01, in 13 of 15 parts",
+                "Header 'Hostname': web01, in 13 of 15 parts, else its commonest value 'web01'");
         assertThat(host.typedTitle()).contains("for parts without the header");
         // The draft's own Generator isn't the user's: proposed, the header first.
         assertThat(row(plan, "Generator").options()).extracting(EventSourceForm.Option::label).containsExactly(
                 "Header 'Generator': logstash", "'Web shop app' (proposed)");
         // A placeholder is never proposed: only another value.
         assertThat(row(plan, "System/Environment").options()).isEmpty();
+    }
+
+    @Test
+    void aHeaderMissingFromSomePartsIsAlsoOfferedWithItsCommonestValueWhereItIsMissing() {
+        // Header 'Environment' is missing from 1 of 15 parts: chosen alone, the fallback has to be typed; offered
+        // second with its commonest value as the fallback, nothing is typed.
+        final List<Map<String, String>> parts = new ArrayList<>();
+        for (int i = 0; i < 15; i++) {
+            final Map<String, String> part = new LinkedHashMap<>();
+            if (i < 14) {
+                part.put("Environment", i < 13
+                        ? "Production"
+                        : "PreProduction");
+            }
+            parts.add(part);
+        }
+        final EventSourceForm.Plan plan = EventSourceForm.plan(mapping(), CANDIDATES, EventSourceHeaders.of(parts),
+                Map.of("Environment", "System/Environment"), Map.of(), Map.of(), Set.of(), List.of(),
+                EventSourceForm.required(SCHEMA), EventSourceForm.SampleFill.NONE);
+
+        final List<EventSourceForm.Option> options = row(plan, "System/Environment").options();
+        assertThat(options).extracting(EventSourceForm.Option::label).containsSubsequence(
+                "Header 'Environment' (2 values, e.g. Production), in 14 of 15 parts",
+                "Header 'Environment' (2 values, e.g. Production), in 14 of 15 parts, else its commonest value "
+                + "'Production'");
+        final EventSourceForm.Option commonest = options.stream()
+                .filter(option -> option.label().contains("else its commonest value"))
+                .findFirst()
+                .orElseThrow();
+        assertThat(commonest.answer().header()).isEqualTo("Environment");
+        assertThat(commonest.answer().value()).isEqualTo("Production");
+        // Nothing left without a value, so its typed box isn't required for it.
+        assertThat(commonest.lacking()).isNull();
     }
 
     @Test

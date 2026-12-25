@@ -1665,6 +1665,7 @@ final class EventSourceForm {
             final boolean lacks = header.parts() < parts;
             lacking = lacking || lacks;
             options.add(headerOption(header, parts, fallback, required));
+            withCommonest(header, parts, fallback, options).ifPresent(options::add);
         }
         if (fallback != null && SYSTEM_NAME.equals(element)) {
             // The draft's system_name: the agent's, so suggested.
@@ -1688,6 +1689,7 @@ final class EventSourceForm {
             final boolean lacks = header.parts() < parts;
             lacking = lacking || lacks;
             options.add(headerOption(header, parts, fallback, required));
+            withCommonest(header, parts, fallback, options).ifPresent(options::add);
         }
         return new Row(element, distinct(options), typedTitle(element, asked != null, lacking), asked == null
                 ? null
@@ -1708,6 +1710,29 @@ final class EventSourceForm {
                 .lacks(required && lacks && fallback == null
                         ? partsLacking(parts - header.parts())
                         : null);
+    }
+
+    // Beside a header missing from some parts with no fallback given or proposed, the header again with its commonest
+    // value written where it is missing: chosen, nothing has to be typed (the header's own option asks the fallback in
+    // the box). Not in the table shown before the form, which shows the header's values once.
+    private static Optional<Option> withCommonest(final EventSourceHeaders.Header header,
+                                                  final int parts,
+                                                  final String fallback,
+                                                  final List<Option> options) {
+        final boolean proposed = options.stream()
+                .map(Option::answer)
+                .anyMatch(answer -> answer != null && answer.field() == null
+                                    && header.name().equals(answer.header()) && answer.value() != null);
+        if (fallback != null || proposed || header.parts() >= parts) {
+            return Optional.empty();
+        }
+        return header.values().entrySet().stream()
+                .max(Map.Entry.comparingByValue())
+                .map(Map.Entry::getKey)
+                .filter(NullSafe::isNonBlankString)
+                .map(commonest -> new Option(headerLabel(header, parts) + ", else its commonest value '"
+                                             + cut(commonest) + "'", new Answer(null, header.name(), commonest),
+                        null, null, false, null, null));
     }
 
     /// A header's option's label, short (about 80 characters at most, each value's parts shown in the chat before the

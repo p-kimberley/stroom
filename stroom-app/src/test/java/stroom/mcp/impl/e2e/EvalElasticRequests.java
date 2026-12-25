@@ -68,6 +68,22 @@ final class EvalElasticRequests {
     static List<String> notShown(final List<McpTestClient.Called> calls,
                                  final UserActionLookup lookup,
                                  final long nowMs) {
+        return notShown(calls, lookup, nowMs, Set.of());
+    }
+
+    /// As [#notShown(List, UserActionLookup, long)], a request also counting as shown where the user saw it right
+    /// above a form (the index template's commit question shows its request there, and puts it among the user
+    /// actions only where no form could ask).
+    ///
+    /// @param calls      A build's tool calls, in the order made.
+    /// @param lookup     Stroom's state, as the user sees it now.
+    /// @param nowMs      The time now.
+    /// @param shownAbove The first lines of the requests shown above forms ([#requestsShownAbove]).
+    /// @return Each request not shown, as `<tool>: <request's first line>`, in the order given.
+    static List<String> notShown(final List<McpTestClient.Called> calls,
+                                 final UserActionLookup lookup,
+                                 final long nowMs,
+                                 final Set<String> shownAbove) {
         final List<String> dropped = new ArrayList<>();
         for (int i = 0; i < calls.size(); i++) {
             final McpTestClient.Called call = calls.get(i);
@@ -89,11 +105,29 @@ final class EvalElasticRequests {
                     .filter(record -> record.request() != null)
                     .forEach(record -> shown.add(record.request().lines().findFirst().orElse("").strip()));
             requests.stream()
-                    .filter(request -> !shown.contains(request))
+                    .filter(request -> !shown.contains(request) && !shownAbove.contains(request))
                     .filter(request -> !alreadyCommitted(request, result))
                     .forEach(request -> dropped.add(call.tool() + ": " + request));
         }
         return dropped;
+    }
+
+    /// @param tables The tables shown to the user right above forms, in order.
+    /// @return The first line of each Elasticsearch request in their code blocks.
+    static Set<String> requestsShownAbove(final List<String> tables) {
+        final Set<String> out = new HashSet<>();
+        for (final String table : tables) {
+            boolean inCode = false;
+            for (final String line : table.lines().toList()) {
+                final String stripped = line.strip();
+                if (stripped.startsWith("```")) {
+                    inCode = !inCode;
+                } else if (inCode && ELASTIC_REQUEST.matcher(stripped).lookingAt()) {
+                    out.add(stripped);
+                }
+            }
+        }
+        return out;
     }
 
     /// @param calls Tool calls, in the order made.

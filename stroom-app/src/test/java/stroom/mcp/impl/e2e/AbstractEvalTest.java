@@ -3818,7 +3818,9 @@ abstract class AbstractEvalTest extends AbstractE2eTest {
     // The Elasticsearch requests the calls' results gave that aren't among the result's user actions the chat keeps
     // ([EvalElasticRequests#notShown]), as the administrator sees Stroom.
     private List<String> elasticRequestsNotShown(final List<McpTestClient.Called> calls) {
-        return asUser(admin, () -> EvalElasticRequests.notShown(calls, userActionLookup, System.currentTimeMillis()));
+        final Set<String> shownAbove = EvalElasticRequests.requestsShownAbove(tablesShown());
+        return asUser(admin, () -> EvalElasticRequests.notShown(calls, userActionLookup, System.currentTimeMillis(),
+                shownAbove));
     }
 
     // A case's later streams stored once its reference build reaches the point they arrive after, noted: a build

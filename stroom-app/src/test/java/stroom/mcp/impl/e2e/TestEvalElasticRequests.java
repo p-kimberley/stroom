@@ -129,6 +129,31 @@ class TestEvalElasticRequests {
                 .containsExactly("propose_index_template: PUT _index_template/other");
     }
 
+    // The index template's commit question shows its request right above the form, putting it among the user actions
+    // only where no form could ask: shown there, it reached the user.
+    @Test
+    void aRequestShownAboveAFormIsShown() {
+        final List<McpTestClient.Called> calls = List.of(
+                called("propose_index_template", Map.of("dev_tools", "PUT _index_template/acme\n{}",
+                        "committed", "not yet, as the user said")),
+                called("propose_index_template", Map.of("dev_tools", "PUT _index_template/other\n{}")));
+        final Set<String> shownAbove = EvalElasticRequests.requestsShownAbove(List.of("""
+                ### Commit the index template
+
+                For the cluster admin to run in Dev Tools on cluster es1, then answer below:
+
+                ```
+                PUT _index_template/acme
+                {}
+                ```
+
+                PUT _index_template/other is said here, outside the code block."""));
+
+        assertThat(shownAbove).containsExactly("PUT _index_template/acme");
+        assertThat(EvalElasticRequests.notShown(calls, writingTo("acme"), 0L, shownAbove))
+                .containsExactly("propose_index_template: PUT _index_template/other");
+    }
+
     @Test
     void aReviewRoundAndAResultWithNoRequestsAreNotJudged() {
         final List<McpTestClient.Called> calls = List.of(

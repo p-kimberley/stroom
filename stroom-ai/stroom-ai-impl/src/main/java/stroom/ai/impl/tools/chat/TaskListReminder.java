@@ -17,6 +17,7 @@
 package stroom.ai.impl.tools.chat;
 
 import stroom.ai.impl.tools.ToolName;
+import stroom.util.shared.NullSafe;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 
@@ -33,10 +34,15 @@ public final class TaskListReminder {
     /// How many steps without an update before the model is reminded.
     static final int STEPS_BEFORE_REMINDER = 5;
 
-    /// What the model is told.
-    public static final String REMINDER = "Reminder: your task list hasn't changed for a few steps. If you have "
-                                          + "finished a step or started another, update it with "
-                                          + ToolName.TASK_LIST.id() + " now, so the user can follow along.";
+    // How the reminder starts, by which it is found again in a result it was added to.
+    private static final String REMINDER_START = "Reminder: your task list hasn't changed for a few steps.";
+    private static final String REMINDER_END = " If you have finished a step or started another, update it with "
+                                               + ToolName.TASK_LIST.id() + " now, so the user can follow along.";
+    /// The longest build progress line quoted, in characters.
+    static final int MAX_PROGRESS = 500;
+
+    /// What the model is told when no build progress is known.
+    public static final String REMINDER = REMINDER_START + REMINDER_END;
 
     private boolean unfinished;
     private int stepsSinceUpdate;
@@ -83,6 +89,39 @@ public final class TaskListReminder {
             return true;
         }
         return false;
+    }
+
+    /// What the model is told, with the build's latest progress where a build tool has given it, so the reminder
+    /// says what has been done rather than leaving the model to work it out.
+    ///
+    /// @param buildProgress The latest `next.progress` a build tool's result gave in this run (e.g. `step 15 of 17,
+    ///                      indexed; done: surveyed, ...`), or null for none.
+    /// @return The reminder.
+    public static String reminder(final String buildProgress) {
+        if (NullSafe.isBlankString(buildProgress)) {
+            return REMINDER;
+        }
+        // On one line, as the reminder is found again as a result's last line (see withoutReminder).
+        String progress = buildProgress.strip().replaceAll("\\s+", " ");
+        if (progress.length() > MAX_PROGRESS) {
+            progress = progress.substring(0, MAX_PROGRESS) + "…";
+        }
+        return REMINDER_START + " The build's latest progress: " + progress + "." + REMINDER_END;
+    }
+
+    /// A tool result's text without the reminder added to it, as it is saved to a workspace file: otherwise reading
+    /// the file back shows the reminder as if the tool had said it.
+    ///
+    /// @param text A tool result's text, as the model was given it, or null.
+    /// @return The text without a reminder at its end.
+    public static String withoutReminder(final String text) {
+        if (text == null) {
+            return null;
+        }
+        final int at = text.lastIndexOf("\n\n" + REMINDER_START);
+        return at < 0 || text.indexOf('\n', at + 2) >= 0
+                ? text
+                : text.substring(0, at);
     }
 
     /// @param tasks A task list as [TaskListTool] stores it.

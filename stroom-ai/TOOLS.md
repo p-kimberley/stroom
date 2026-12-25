@@ -1065,7 +1065,9 @@ Core · read-only (it changes only the chat's own state) · reads only trusted c
 Keeps the task list the user sees above the chat's input. Each call gives the whole list, which is stored as a
 `TASK_LIST` message of the chat. `TaskListReminder` reminds the model after every few steps in which it hasn't
 updated a list with steps still to do, because models write the list at the start and then forget it, leaving the
-first step in progress throughout.
+first step in progress throughout. During a build it quotes the latest `next.progress` a result gave in the run, so
+it says what has been done. It is added to the latest tool result, and left out when that result is saved to a
+workspace file.
 
 * **Arguments**: `tasks` (1 to 20, each `title`, cut to 200 characters and to one line, and `status`:
   `not_started`, `in_progress` or `completed`).

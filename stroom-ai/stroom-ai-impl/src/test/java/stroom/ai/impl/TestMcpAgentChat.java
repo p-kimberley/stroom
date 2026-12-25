@@ -753,6 +753,11 @@ class TestMcpAgentChat {
                 .contains("step_sample");
         assertThat(McpAgentChat.nextTool("{\"next\":{\"step\":\"done\"}}")).isEmpty();
         assertThat(McpAgentChat.nextTool("plain text with \"next\" in it")).isEmpty();
+        assertThat(McpAgentChat.nextProgress("{\"next\":{\"progress\":\"step 3 of 5, validated; done: a, b\"}}"))
+                .contains("step 3 of 5, validated; done: a, b");
+        assertThat(McpAgentChat.nextProgress("{\"next\":{\"progress\":\" \"}}")).isEmpty();
+        assertThat(McpAgentChat.nextProgress("{\"next\":{\"step\":\"done\"}}")).isEmpty();
+        assertThat(McpAgentChat.nextProgress("plain text with \"next\" in it")).isEmpty();
     }
 
     @Test
@@ -787,6 +792,41 @@ class TestMcpAgentChat {
         assertThat(model.requests).hasSize(7);
         assertThat(lastToolResult(model.requests.get(5))).isEqualTo("42 errors");
         assertThat(lastToolResult(model.requests.get(6))).isEqualTo("42 errors\n\n" + TaskListReminder.REMINDER);
+    }
+
+    @Test
+    void theTaskListReminderQuotesTheBuildsLatestProgress() {
+        Mockito.when(builtInTools.toolMap()).thenReturn(Map.of(
+                ToolSpecification.builder().name("task_list").build(), (request, memoryId) -> "Task list updated"));
+        final String validated = "{\"next\":{\"progress\":\"step 3 of 5, validated; done: surveyed, processed\"}}";
+        final String documented = "{\"next\":{\"progress\":\"step 4 of 5, documented; done: surveyed, processed, "
+                                  + "validated\"}}";
+        final McpSyncClient client = Mockito.mock(McpSyncClient.class);
+        Mockito.when(client.callTool(Mockito.any(CallToolRequest.class)))
+                .thenReturn(textResult(validated), textResult(validated), textResult(documented),
+                        textResult("42 errors"), textResult("42 errors"));
+        final McpToolset toolset = toolset(client, searchTool());
+        final AiMessage search = AiMessage.from(List.of(ToolExecutionRequest.builder()
+                .id("2")
+                .name("search")
+                .arguments("{\"query\":\"level:ERROR\"}")
+                .build()));
+        final StubToolCallingModel model = new StubToolCallingModel(
+                AiMessage.from(List.of(ToolExecutionRequest.builder()
+                        .id("1")
+                        .name("task_list")
+                        .arguments("{\"tasks\": [{\"title\": \"Validate\", \"status\": \"in_progress\"}]}")
+                        .build())),
+                search, search, search, search, search,
+                AiMessage.from("Done."));
+
+        agentChat.chat(model, null, 7, messages, toolset, 99,
+                new AtomicBoolean(false), taskContext, 1, new StringBuilder(), 0, ContextBudget.UNKNOWN);
+
+        // The latest progress any result gave in the run, though the result reminded after gives none.
+        assertThat(lastToolResult(model.requests.get(6))).isEqualTo("42 errors\n\n" + TaskListReminder.reminder(
+                "step 4 of 5, documented; done: surveyed, processed, validated"));
+        assertThat(lastToolResult(model.requests.get(6))).contains("The build's latest progress: step 4 of 5");
     }
 
     @Test
@@ -2030,6 +2070,59 @@ class TestMcpAgentChat {
     }
 
     @Test
+    void aRemindedResultRemovedToMakeRoomIsSavedWithoutTheReminder() {
+        Mockito.when(builtInTools.toolMap()).thenReturn(Map.of(
+                ToolSpecification.builder().name("task_list").build(), (request, memoryId) -> "Task list updated"));
+        final McpSyncClient client = Mockito.mock(McpSyncClient.class);
+        Mockito.when(client.callTool(Mockito.any(CallToolRequest.class)))
+                .thenReturn(CallToolResult.builder().content(List.of(new TextContent("r".repeat(1_000)))).build());
+        final McpToolset toolset = toolset(client, searchTool());
+        final List<ChatRequest> requests = new ArrayList<>();
+        final ChatModel model = new ChatModel() {
+            @Override
+            public ChatResponse doChat(final ChatRequest chatRequest) {
+                requests.add(chatRequest);
+                final int n = requests.size();
+                if (n == 1) {
+                    return ChatResponse.builder().aiMessage(AiMessage.from(List.of(ToolExecutionRequest.builder()
+                            .id("call-1")
+                            .name("task_list")
+                            .arguments("{\"tasks\": [{\"title\": \"Search\", \"status\": \"in_progress\"}]}")
+                            .build()))).build();
+                }
+                // Five searches give the reminder, added to the fifth's result; three more come after it.
+                if (n <= 9) {
+                    return ChatResponse.builder().aiMessage(AiMessage.from(List.of(ToolExecutionRequest.builder()
+                            .id("call-" + n)
+                            .name("search")
+                            .arguments("{}")
+                            .build()))).build();
+                }
+                if (n == 10) {
+                    throw new RuntimeException("This model's maximum context length is 10 tokens");
+                }
+                return ChatResponse.builder().aiMessage(AiMessage.from("done")).build();
+            }
+        };
+
+        agentChat.chat(model, null, 7, messages, toolset, 99,
+                new AtomicBoolean(false), taskContext, 1, new StringBuilder(), 0, ContextBudget.UNKNOWN);
+
+        // The model was reminded, then the results were removed to make room and saved, as the tools gave them.
+        assertThat(requests.get(6).messages()).filteredOn(ToolExecutionResultMessage.class::isInstance)
+                .extracting(m -> ((ToolExecutionResultMessage) m).text())
+                .contains("r".repeat(1_000) + "\n\n" + TaskListReminder.REMINDER);
+        assertThat(requests.get(10).messages()).filteredOn(ToolExecutionResultMessage.class::isInstance)
+                .extracting(m -> ((ToolExecutionResultMessage) m).text())
+                .noneMatch(text -> text.contains("Reminder:"));
+        final ArgumentCaptor<String> saved = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(workspaceStore, Mockito.atLeastOnce()).createFile(Mockito.eq(7),
+                Mockito.eq(AiAttachmentType.TOOL_OUTPUT), Mockito.anyString(), Mockito.anyInt(), saved.capture());
+        assertThat(saved.getAllValues()).contains("r".repeat(1_000))
+                .noneMatch(text -> text.contains("Reminder:"));
+    }
+
+    @Test
     void contextOverflowAfterManyStepsShrinksFurtherAndCarriesOnInTheSameRun() {
         final McpSyncClient client = Mockito.mock(McpSyncClient.class);
         Mockito.when(client.callTool(Mockito.any(CallToolRequest.class)))
@@ -2658,6 +2751,13 @@ class TestMcpAgentChat {
                 .map(message -> ((ToolExecutionResultMessage) message).text())
                 .reduce((first, second) -> second)
                 .orElse(null);
+    }
+
+    private static CallToolResult textResult(final String text) {
+        return CallToolResult.builder()
+                .content(List.of(new TextContent(text)))
+                .isError(false)
+                .build();
     }
 
     private static Tool namedTool(final String name) {

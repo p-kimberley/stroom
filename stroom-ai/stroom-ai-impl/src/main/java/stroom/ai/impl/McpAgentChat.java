@@ -83,6 +83,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -334,7 +335,7 @@ class McpAgentChat {
 
         // Carry on from calls waiting for approval when the run last stopped, now they have been answered.
         resumePending(chatId, run.conversation, run.tools, toolset, run.toolGroups, workingMessageId, taskContext,
-                debugLog);
+                debugLog, result -> noteBuildProgress(run, result));
 
         final int maxIterations = maxToolIterations();
         // From the question's list so far, as one kept before the run stopped for the user's approval is still to be
@@ -650,7 +651,7 @@ class McpAgentChat {
             runToolCall(run, aiMessage, responseId, toolRequests.get(t), t + 1, rationale, pending, askVerdicts);
         }
         if (taskListReminder.afterStep(toolRequests)) {
-            remindAboutTaskList(run.conversation);
+            remindAboutTaskList(run.conversation, run.buildProgress);
         }
         if (!pending.isEmpty()) {
             waitForApproval(run.chatId, pending, askVerdicts);
@@ -701,7 +702,8 @@ class McpAgentChat {
                 run.conversation.add(ToolExecutionResultMessage.from(toolRequest,
                         runShowingProgress(run.toolset, toolRequest, run.workingMessageId, progress, () ->
                                 runAndRecord(chatId, callMessage, toolRequest, toolsNow, run.toolset,
-                                        run.toolGroups, run.debugLog, callNo, unattended))));
+                                        run.toolGroups, run.debugLog, callNo, unattended,
+                                        result -> noteBuildProgress(run, result)))));
             }
             case DENY -> run.conversation.add(ToolExecutionResultMessage.from(toolRequest,
                     recordNotRun(chatId, toolRequest, "Not run: " + verdict.reason(), unattended,
@@ -821,6 +823,7 @@ class McpAgentChat {
      * Runs a tool call, records its result (saving a large result to the workspace, and giving the model a stub),
      * and audits it.
      *
+     * @param onResult Given the result as the tool returned it, before a large one is saved and stubbed.
      * @return What the model is given.
      */
     private String runAndRecord(final int chatId,
@@ -831,7 +834,8 @@ class McpAgentChat {
                                 final ToolGroups toolGroups,
                                 final StringBuilder debugLog,
                                 final int callNo,
-                                final boolean unattended) {
+                                final boolean unattended,
+                                final Consumer<String> onResult) {
         if (builtInTools.readsUntrustedContent(toolRequest.name())) {
             runManager.markTainted(chatId);
         }
@@ -853,6 +857,7 @@ class McpAgentChat {
                 : execute(tools, withArguments(toolRequest, expansion), toolRequest.name(), chatId,
                         !isBuiltIn(toolRequest.name()));
         final String result = toolResult.text();
+        onResult.accept(result);
         final long durationMs = System.currentTimeMillis() - startMs;
         // The tool its result says to call next is offered from the next step, its group turned on if it was off
         // (otherwise step_sample, named by create_pipeline's next, is called, refused as its group is off, and called
@@ -963,7 +968,8 @@ class McpAgentChat {
                                final ToolGroups toolGroups,
                                final int workingMessageId,
                                final TaskContext taskContext,
-                               final StringBuilder debugLog) {
+                               final StringBuilder debugLog,
+                               final Consumer<String> onResult) {
         // The calls to finish are of the latest question's turn.
         final List<AiChatMessage> turn = latestTurn(chatId);
         final TurnSteps steps = TurnSteps.of(turn, false);
@@ -1019,7 +1025,7 @@ class McpAgentChat {
                 final int thisCallNo = ++callNo;
                 result = runShowingProgress(toolset, request, workingMessageId, progress, () ->
                         runAndRecord(chatId, call.message(), request, tools, toolset, toolGroups, debugLog,
-                                thisCallNo, unattended));
+                                thisCallNo, unattended, onResult));
             } else if (decided != null && decided.decision() == Decision.DENIED) {
                 result = recordNotRun(chatId, request, "Not run: the user did not allow this call"
                                                        + (NullSafe.isNonBlankString(decided.note())
@@ -1414,7 +1420,9 @@ class McpAgentChat {
             LOGGER.warn(() -> "Unable to look for workspace file " + path + ": " + e.getMessage(), e);
             return null;
         }
-        return saveOutput(run.chatId, callMessage, ToolOutputs.forSaving(NullSafe.string(result.text())));
+        // As the tool gave it: not with the task list reminder the model was given after it.
+        return saveOutput(run.chatId, callMessage, ToolOutputs.forSaving(
+                TaskListReminder.withoutReminder(NullSafe.string(result.text()))));
     }
 
     // The stored message of a tool call, by its call id: one this run made, or else one the chat stored earlier
@@ -1543,12 +1551,17 @@ class McpAgentChat {
     }
 
     /// Adds the task list reminder to the last tool result, so the model sees it before its next step.
-    private static void remindAboutTaskList(final List<ChatMessage> conversation) {
+    private static void remindAboutTaskList(final List<ChatMessage> conversation, final String buildProgress) {
         final int last = conversation.size() - 1;
         if (last >= 0 && conversation.get(last) instanceof final ToolExecutionResultMessage result) {
             conversation.set(last, ToolExecutionResultMessage.from(result.id(), result.toolName(),
-                    result.text() + "\n\n" + TaskListReminder.REMINDER));
+                    result.text() + "\n\n" + TaskListReminder.reminder(buildProgress)));
         }
+    }
+
+    // Keeps the build's progress a tool's result gives, for the task list reminder to quote.
+    private static void noteBuildProgress(final Run run, final String result) {
+        nextProgress(result).ifPresent(progress -> run.buildProgress = progress);
     }
 
     private static boolean isOffered(final Map<ToolSpecification, ToolExecutor> tools, final String toolName) {
@@ -1558,17 +1571,34 @@ class McpAgentChat {
     /// @param result A tool's result.
     /// @return The tool its result says to call next (`next.call.tool`, as Stroom's build tools give it), if it says.
     static Optional<String> nextTool(final String result) {
+        return next(result)
+                .map(next -> next.get("call"))
+                .filter(Map.class::isInstance)
+                .map(call -> ((Map<?, ?>) call).get("tool"))
+                .filter(String.class::isInstance)
+                .map(String.class::cast);
+    }
+
+    /// @param result A tool's result.
+    /// @return Where the build stands, as its result says (`next.progress`, as Stroom's build tools give it, e.g.
+    /// `step 15 of 17, indexed; done: surveyed, ...`), if it says.
+    static Optional<String> nextProgress(final String result) {
+        return next(result)
+                .map(next -> next.get("progress"))
+                .filter(String.class::isInstance)
+                .map(String.class::cast)
+                .filter(NullSafe::isNonBlankString);
+    }
+
+    // A tool result's `next`, where it is a JSON object that has one.
+    private static Optional<Map<?, ?>> next(final String result) {
         if (NullSafe.isBlankString(result) || !result.stripLeading().startsWith("{") || !result.contains("\"next\"")) {
             return Optional.empty();
         }
         try {
             return Optional.ofNullable(JsonUtil.readValue(result, Map.class).get("next"))
                     .filter(Map.class::isInstance)
-                    .map(next -> ((Map<?, ?>) next).get("call"))
-                    .filter(Map.class::isInstance)
-                    .map(call -> ((Map<?, ?>) call).get("tool"))
-                    .filter(String.class::isInstance)
-                    .map(String.class::cast);
+                    .map(next -> (Map<?, ?>) next);
         } catch (final RuntimeException e) {
             return Optional.empty();
         }
@@ -2122,6 +2152,8 @@ class McpAgentChat {
         // Replies cut off at the length limit, and replies only saying what comes next, carried on from in a row.
         private int cutOffs;
         private int announced;
+        // The build's latest progress a tool's result gave in this run (next.progress), for the task list reminder.
+        private String buildProgress;
 
         private Run(final ChatModel chatModel,
                     final OpenAIModelDoc modelDoc,

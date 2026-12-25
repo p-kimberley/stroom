@@ -93,6 +93,35 @@ class TestTaskListReminder {
         assertThat(steps(reminder, TaskListReminder.STEPS_BEFORE_REMINDER)).isTrue();
     }
 
+    @Test
+    void theReminderQuotesTheBuildsProgressOnOneLine() {
+        assertThat(TaskListReminder.reminder(null)).isEqualTo(TaskListReminder.REMINDER);
+        assertThat(TaskListReminder.reminder("  ")).isEqualTo(TaskListReminder.REMINDER);
+        assertThat(TaskListReminder.reminder("step 15 of 17, indexed; done: surveyed, catalogue"))
+                .isEqualTo("Reminder: your task list hasn't changed for a few steps. The build's latest progress: "
+                           + "step 15 of 17, indexed; done: surveyed, catalogue. If you have finished a step or "
+                           + "started another, update it with task_list now, so the user can follow along.");
+        // A progress line from another server, however it is written, can't make the reminder longer or two lines.
+        assertThat(TaskListReminder.reminder("step 2 of 3,\n validated")).contains("step 2 of 3, validated.")
+                .doesNotContain("\n");
+        final String cut = TaskListReminder.reminder("x".repeat(TaskListReminder.MAX_PROGRESS * 2));
+        assertThat(cut).contains("x".repeat(TaskListReminder.MAX_PROGRESS) + "….")
+                .doesNotContain("x".repeat(TaskListReminder.MAX_PROGRESS + 1));
+    }
+
+    @Test
+    void aSavedResultLeavesOutTheReminderAddedToIt() {
+        assertThat(TaskListReminder.withoutReminder("42 errors\n\n" + TaskListReminder.REMINDER))
+                .isEqualTo("42 errors");
+        assertThat(TaskListReminder.withoutReminder("{\"a\": 1}\n\n" + TaskListReminder.reminder(
+                "step 3 of 5, validated; done: surveyed"))).isEqualTo("{\"a\": 1}");
+        assertThat(TaskListReminder.withoutReminder("42 errors")).isEqualTo("42 errors");
+        assertThat(TaskListReminder.withoutReminder(null)).isNull();
+        // A result that only quotes the reminder (a file read back) keeps it: it isn't the result's last line.
+        final String quoting = "line 1\n\n" + TaskListReminder.REMINDER + "\nline 3";
+        assertThat(TaskListReminder.withoutReminder(quoting)).isEqualTo(quoting);
+    }
+
     // Takes steps without updating the list, and returns true if any of them gave a reminder.
     private static boolean steps(final TaskListReminder reminder, final int count) {
         boolean reminded = false;

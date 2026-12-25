@@ -791,11 +791,10 @@ class TestDraftTranslationMappingTool {
         assertThat(String.valueOf(chosen.get("mapping"))).contains("timezone=+10:00");
         assertThat(String.valueOf(lastFormBeforeEventSource())).contains("UTC", "+10:00 (a guess",
                 TimeSources.OTHER_ZONE);
-        // Answered in the form: nothing says the zone is still to be asked (otherwise the agent asks the user again
-        // in the chat).
+        // Answered in the form: nothing says the zone is still the user's to say (otherwise the agent asks the user
+        // again in the chat).
         assertThat(String.valueOf(chosen.get("notes"))).contains("as the user chose")
-                .doesNotContain(DraftMapping.NO_ZONE, "asked in draft_translation_mapping's own form",
-                        "has no time zone or offset.");
+                .doesNotContain("the user's to say", "has no time zone or offset.");
         assertThat(String.valueOf(chosen.get("hint"))).doesNotContain("the time zone");
 
         world.asked.clear();

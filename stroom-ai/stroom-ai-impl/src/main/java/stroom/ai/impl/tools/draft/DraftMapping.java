@@ -195,11 +195,10 @@ public final class DraftMapping {
     /// The draft's key for times with no zone or offset: `examples` (some values of each such field, by field) and
     /// `zone_names` (the zones a field of zone names holds), for the user to say the zone the source writes in.
     public static final String TIME_ZONES = "time_zones";
-    /// What the notes say of a time with no zone, until the user says which it is: the draft asks it in its own form,
-    /// so the agent doesn't (told only that the zone was the user's to say, it could ask them in a form of its own).
-    public static final String NO_ZONE = "The zone the source writes it in is asked in draft_translation_mapping's "
-                                          + "own form (with build=, or given as time_zone=): don't ask the user "
-                                          + "yourself. Stroom reads it as UTC until then.";
+    /// What the notes say of a time with no zone, until the user says which it is.
+    public static final String NO_ZONE = "The zone the source writes it in is the user's to say: "
+                                          + "draft_translation_mapping asks (time_zone=), and Stroom reads it as UTC "
+                                          + "until then.";
     // An epoch time in seconds (ten digits, a fraction allowed) inside a record's key, and the replace that takes it
     // out.
     private static final Pattern KEY_EPOCH = Pattern.compile("(?<![\\d.])\\d{10}(?:\\.\\d{1,9})?(?![\\d])");

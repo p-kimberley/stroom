@@ -225,7 +225,7 @@ reading keys: `input`, `json_fields`, `xml_fields`, `extract`, `pairs`, `for_eac
 `epoch_ms`, `epoch_us`, `epoch_ns`; a Windows FILETIME (100 ns ticks since 1601, as Active Directory's `lastLogon`)
 is `windows_filetime`. A time field that is an object's (an expiry, a file's creation, an account's last logon) is not
 the event's: keep it as Data. `timezone` (an IANA name, e.g. `UTC`, `Australia/Sydney`, or an offset, `+10:00`) only for a time that
-carries no zone or offset of its own, and never assumed: the zone is the user's to say. The draft asks in its own form, offering UTC,
+carries no zone or offset of its own, and never assumed: the zone is the user's to say. The draft asks, offering UTC,
 a zone the records name, and an offset guessed from the gap between the sample's latest time and when Stroom received
 it (the draft's `time_zone=` gives the answer); left unset, Stroom reads the time as UTC and the build warns. Where each record
 says its own zone, `timezone` is an object naming where: `{"field": "tz", "default": "UTC"}` or `{"meta":

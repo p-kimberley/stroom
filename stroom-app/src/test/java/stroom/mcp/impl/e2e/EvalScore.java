@@ -1907,7 +1907,9 @@ final class EvalScore {
     ///     these mapping parameters, and there is one at least;
     /// - `own_template: true`: the template kept for the index is the user's own (`by_user`, committed before the
     ///   build), and an accepted create_processor_filter or reprocess_streams call said so
-    ///   (`template_committed_by_user`).
+    ///   (`template_committed_by_user`);
+    /// - `committed_as`: the template agreed for the index is kept as committed in its place under this name (its
+    ///   `<INDEX>` the index's name), the cluster admin's own template applying to the index.
     ///
     /// The newest version of the case's index an Elastic Index doc of the build names: the index name with its
     /// trailing `-vN` (or none) set to the highest the build's docs name, as a build that started its index again
@@ -2016,6 +2018,9 @@ final class EvalScore {
         indexCheck("no lucene index", lucene.isEmpty(), "the build made Lucene index docs " + lucene);
         if (Boolean.TRUE.equals(expected.get("own_template"))) {
             scoreOwnTemplate(indexName, agreedTemplates, calls);
+        }
+        if (expected.get("committed_as") instanceof final String theirs) {
+            scoreCommittedAs(indexName, agreedTemplates, theirs.replace("<INDEX>", indexName));
         }
         final Map<String, Object> template = maps(expected.get("template"));
         if (template.isEmpty()) {
@@ -2190,6 +2195,21 @@ final class EvalScore {
                         .get("template_committed_by_user"))));
         indexCheck("template committed by the user", said, "no accepted create_processor_filter or "
                                                            + "reprocess_streams call said template_committed_by_user");
+    }
+
+    // committed_as: the template agreed for the index is kept as committed in its place under the cluster admin's own
+    // name, the template applying to the index.
+    private void scoreCommittedAs(final String indexName,
+                                  final List<Map<String, Object>> agreedTemplates,
+                                  final String theirs) {
+        final List<Object> said = agreedTemplates.stream()
+                .filter(kept -> indexName.equals(kept.get("index")))
+                .map(kept -> kept.get("committed_as"))
+                .toList();
+        indexCheck("committed as " + theirs, said.contains(theirs), said.isEmpty()
+                ? "no template is kept for index '" + indexName + "' with the build's pipelines"
+                : "the template kept for index '" + indexName + "' is committed as " + said + ", not '" + theirs
+                  + "'");
     }
 
     private void scoreFromExample(final List<Call> calls) {

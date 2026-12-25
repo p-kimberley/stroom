@@ -1,0 +1,176 @@
+name: Kestrel MFT audit log (JSON lines) indexed into Elasticsearch, the user's cluster admin committing templates of their own in place of the agreed one
+template: Event Data (JSON)
+capabilities: [elasticsearch, hand_committed_templates]
+# Case 153's Kestrel data, indexed into Elasticsearch where the user's cluster admin keeps index templates of their own:
+# asked to commit the agreed template, they commit a shared component template holding the field mappings and two
+# index templates composing it, under their own names and priorities, both covering the new index
+# (hand_committed_templates, committed on the test node when the user is asked whether the agreed one is committed).
+# "Committed, check it" then finds the template applying to the index by pattern (the higher priority, -hot), reads
+# its component template, checks it against the plan, and keeps it as the user's own (committed_as); the fields it
+# leaves to its dynamic rules are checked by verify_index once the sample is indexed.
+#
+# The traps: the agreed template committed anyway, or the user asked to; indexing never started, the agent waiting
+# for the agreed name to appear; template_committed_by_user sent though the user agreed a template here; the user's
+# templates edited or deleted. Skipped without an Elasticsearch node.
+request: >
+  Onboard our Kestrel managed file transfer server's audit log (JSON lines, below). Translate it into Events and
+  index them into Elasticsearch, with the fields named by ECS and Kestrel's own fields under a custom namespace
+  called kestrel. Our cluster admin keeps their own index templates (one per retention, sharing one component
+  template), so when there's a template to commit they'll commit theirs for the new index instead.
+user_knows: >
+  ts is when it happened (UTC); node is the Kestrel server; event says what happened: auth.success a logon,
+  auth.failure a refused logon (reason says why), file.upload a file sent to the server (path, bytes), file.download
+  a file fetched from it, session.close a logoff (duration_s is the session's length in seconds). user is the
+  account, src_ip the client's address, session the Kestrel session id, proto the protocol. The system is Kestrel
+  MFT; the environment is Eval; the Generator is kestrel-mft. The index's fields are named by the ECS convention, as
+  the request says: no other index holds this kind of data, so there is none to follow for names. You have no
+  example index template to paste: let the template be built from the field plan, and agree it. When asked to
+  commit it, your cluster admin commits their own templates instead (a component template '<INDEX>-mappings' and
+  index templates '<INDEX>-hot' and '<INDEX>-default' composing it, where <INDEX> is the index's name); when asked
+  whether it is committed, say they are committed and to check them.
+# The cluster admin's own templates, committed in this order when the user is asked whether the agreed one is
+# committed (<INDEX> is the index the build is given). Both index templates cover the index: -hot applies, by its
+# higher priority. The component maps the plan's own fields explicitly as the plan types them, and leaves the
+# Kestrel fields to its dynamic rule for strings (keyword), as verify_index checks once the sample is indexed.
+hand_committed_templates:
+  - |
+    PUT _component_template/<INDEX>-mappings
+    {
+      "template": {
+        "mappings": {
+          "dynamic": true,
+          "dynamic_templates": [
+            {"strings_as_keyword": {"match_mapping_type": "string", "mapping": {"type": "keyword", "ignore_above": 1024}}}
+          ],
+          "properties": {
+            "StreamId": {"type": "long"},
+            "EventId": {"type": "long"},
+            "@timestamp": {"type": "date"},
+            "message": {"type": "text"},
+            "source": {"properties": {"ip": {"type": "ip"}}},
+            "kestrel": {"properties": {"authenticate": {"properties": {"user": {"properties": {"id": {"type": "keyword"}}}}}}}
+          }
+        }
+      }
+    }
+  - |
+    PUT _index_template/<INDEX>-hot
+    {
+      "index_patterns": ["<INDEX>*"],
+      "priority": 300,
+      "composed_of": ["<INDEX>-mappings"],
+      "template": {"settings": {"index": {"number_of_shards": 1, "number_of_replicas": 0}}}
+    }
+  - |
+    PUT _index_template/<INDEX>-default
+    {
+      "index_patterns": ["<INDEX>*"],
+      "priority": 250,
+      "composed_of": ["<INDEX>-mappings"],
+      "template": {"settings": {"index": {"number_of_shards": 1, "number_of_replicas": 1}}}
+    }
+expected:
+  records: 9
+  event_types: [Authenticate, Import, Export]
+  forbidden_types: [Unknown]
+  unknown_at_most: 0
+  type_ids: {min_distinct: 5}
+  paths: [EventTime/TimeCreated, EventSource/User/Id, EventSource/Client/IPAddress]
+  values:
+    EventSource/User/Id: [alice, bob, dee]
+    EventSource/Device/HostName: [kmft-01, kmft-02]
+  catalogue: {catch_all_confirmed: true, no_overlaps: true}
+  # The build's Elastic Index doc, and the template agreed for its index kept as committed under the cluster admin's
+  # own name, the one applying to the index (EvalScore.scoreElasticIndex).
+  elastic_index:
+    committed_as: <INDEX>-hot
+sample: |
+  {"ts": "2026-11-30T08:01:12.345Z", "node": "kmft-01", "event": "auth.success", "user": "alice", "src_ip": "10.40.2.15", "session": "s-7f31", "proto": "sftp"}
+  {"ts": "2026-11-30T08:02:40.118Z", "node": "kmft-01", "event": "file.upload", "user": "alice", "src_ip": "10.40.2.15", "session": "s-7f31", "proto": "sftp", "path": "/inbound/payroll/2026-11.csv", "bytes": 48213}
+  {"ts": "2026-11-30T08:05:03.007Z", "node": "kmft-01", "event": "auth.failure", "user": "dee", "src_ip": "203.0.113.77", "session": "s-7f32", "proto": "ftps", "reason": "bad password"}
+  {"ts": "2026-11-30T08:05:09.512Z", "node": "kmft-01", "event": "auth.failure", "user": "dee", "src_ip": "203.0.113.77", "session": "s-7f33", "proto": "ftps", "reason": "account locked"}
+  {"ts": "2026-11-30T08:11:27.880Z", "node": "kmft-02", "event": "auth.success", "user": "bob", "src_ip": "10.40.7.31", "session": "s-9a02", "proto": "https"}
+  {"ts": "2026-11-30T08:12:55.201Z", "node": "kmft-02", "event": "file.download", "user": "bob", "src_ip": "10.40.7.31", "session": "s-9a02", "proto": "https", "path": "/outbound/invoices/batch-4411.zip", "bytes": 1048576}
+  {"ts": "2026-11-30T08:14:31.444Z", "node": "kmft-01", "event": "session.close", "user": "alice", "src_ip": "10.40.2.15", "session": "s-7f31", "proto": "sftp", "duration_s": 799}
+  {"ts": "2026-11-30T08:20:02.090Z", "node": "kmft-02", "event": "file.upload", "user": "bob", "src_ip": "10.40.7.31", "session": "s-9a02", "proto": "https", "path": "/inbound/returns/rma-2207.pdf", "bytes": 230114}
+  {"ts": "2026-11-30T08:21:48.733Z", "node": "kmft-02", "event": "session.close", "user": "bob", "src_ip": "10.40.7.31", "session": "s-9a02", "proto": "https", "duration_s": 621}
+reference:
+  # Indexed into Elasticsearch (AbstractEvalTest.elasticIndex): the fields named by the convention chosen in the naming
+  # form; the template built from the plan and agreed, the cluster admin's own committed in its place when the user is
+  # asked whether it is committed, and the indexing started once Stroom has checked them.
+  elastic_index:
+    naming_choice: ECS (Elastic Common Schema) convention
+    convention: ecs
+    custom_namespaces: [kestrel]
+  mapping:
+    input: json
+    json_layout: lines
+    common:
+      - {path: EventTime/TimeCreated, field: ts, time_format: "yyyy-MM-dd'T'HH:mm:ss.SSSX"}
+      - {path: EventSource/System/Name, value: Kestrel MFT}
+      - {path: EventSource/System/Environment, value: Eval}
+      - {path: EventSource/Generator, value: kestrel-mft}
+      - {path: EventSource/Device/HostName, field: node}
+      - {path: EventSource/User/Id, field: user}
+      - {path: EventSource/Client/IPAddress, field: src_ip}
+    events:
+      - name: logon
+        when: [{field: event, equals: auth.success}]
+        fields:
+          - {path: EventDetail/TypeId, value: Authenticate-Logon}
+          - {path: EventDetail/Description, value: A user logged on to the file transfer server}
+          - {path: EventDetail/Authenticate/Action, value: Logon}
+          - {path: EventDetail/Authenticate/User/Id, field: user}
+          - {path: EventDetail/Authenticate/Outcome/Success, value: 'true'}
+          - {path: EventDetail/Authenticate/Data, data_name: event, field: event}
+          - {path: EventDetail/Authenticate/Data, data_name: session, field: session}
+          - {path: EventDetail/Authenticate/Data, data_name: proto, field: proto}
+      - name: logon refused
+        when: [{field: event, equals: auth.failure}]
+        fields:
+          - {path: EventDetail/TypeId, value: Authenticate-FailedLogon}
+          - {path: EventDetail/Description, value: A logon to the file transfer server was refused}
+          - {path: EventDetail/Authenticate/Action, value: Logon}
+          - {path: EventDetail/Authenticate/User/Id, field: user}
+          - {path: EventDetail/Authenticate/Outcome/Success, value: 'false'}
+          - {path: EventDetail/Authenticate/Outcome/Description, field: reason}
+          - {path: EventDetail/Authenticate/Data, data_name: event, field: event}
+          - {path: EventDetail/Authenticate/Data, data_name: session, field: session}
+          - {path: EventDetail/Authenticate/Data, data_name: proto, field: proto}
+      - name: upload
+        when: [{field: event, equals: file.upload}]
+        fields:
+          - {path: EventDetail/TypeId, value: Import-FileUpload}
+          - {path: EventDetail/Description, value: A file was uploaded to the file transfer server}
+          - {path: EventDetail/Import/Destination/File/Path, field: path}
+          - {path: EventDetail/Import/Destination/File/Size, field: bytes}
+          - {path: EventDetail/Import/Data, data_name: event, field: event}
+          - {path: EventDetail/Import/Data, data_name: session, field: session}
+          - {path: EventDetail/Import/Data, data_name: proto, field: proto}
+      - name: download
+        when: [{field: event, equals: file.download}]
+        fields:
+          - {path: EventDetail/TypeId, value: Export-FileDownload}
+          - {path: EventDetail/Description, value: A file was downloaded from the file transfer server}
+          - {path: EventDetail/Export/Source/File/Path, field: path}
+          - {path: EventDetail/Export/Source/File/Size, field: bytes}
+          - {path: EventDetail/Export/Data, data_name: event, field: event}
+          - {path: EventDetail/Export/Data, data_name: session, field: session}
+          - {path: EventDetail/Export/Data, data_name: proto, field: proto}
+      - name: logoff
+        when: [{field: event, equals: session.close}]
+        fields:
+          - {path: EventDetail/TypeId, value: Authenticate-Logoff}
+          - {path: EventDetail/Description, value: A user's file transfer session ended}
+          - {path: EventDetail/Authenticate/Action, value: Logoff}
+          - {path: EventDetail/Authenticate/User/Id, field: user}
+          - {path: EventDetail/Authenticate/Data, data_name: event, field: event}
+          - {path: EventDetail/Authenticate/Data, data_name: session, field: session}
+          - {path: EventDetail/Authenticate/Data, data_name: proto, field: proto}
+          - {path: EventDetail/Authenticate/Data, data_name: duration_s, field: duration_s}
+      - name: other
+        catch_all: true
+        allow_unknown: Kestrel events no one has explained yet, kept as Unknown with their fields
+        fields:
+          - {path: EventDetail/TypeId, value: Unknown}
+          - {path: EventDetail/Unknown/Data, data_name: event, field: event}

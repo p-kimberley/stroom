@@ -269,6 +269,8 @@ abstract class AbstractEvalTest extends AbstractE2eTest {
     private static final long NOT_PLANNED = -1L;
     // propose_index_template's answer, when no example was given, of a user who will paste theirs.
     private static final String EXAMPLE_PASTED = "I'll paste one in the chat";
+    // How propose_index_template's form asking whether the agreed template is committed starts.
+    private static final String COMMIT_QUESTION = "Has the cluster admin committed index template";
     // get_field_conventions' naming choice of a user who pastes a sibling source's index template.
     private static final String FROM_TEMPLATE = "From an index template";
     // A scripted turn's answers typed once each in a form ([EvalCases#typedOnce]).
@@ -4059,11 +4061,14 @@ abstract class AbstractEvalTest extends AbstractE2eTest {
         final String indexName = ElasticTestNode.createIndexName("eval-" + String.valueOf(evalCase.get("id"))
                 .split("_", 2)[0]);
         final String own = EvalCases.ownIndexTemplate(evalCase, indexName);
-        if (example == null && own == null) {
+        final List<String> hand = EvalCases.handCommittedTemplates(evalCase, indexName);
+        if (example == null && own == null && hand.isEmpty()) {
             throw new AssertionError("An Elasticsearch case's reference pastes the case's example_index_template, "
-                                     + "or the user has their own committed (own_index_template)");
+                                     + "or the user has their own committed (own_index_template), or their cluster "
+                                     + "admin commits their own in place of the agreed one (hand_committed_templates)");
         }
         String committed = null;
+        final List<String> handCommitted = new ArrayList<>();
         try {
             final DocRef cluster = liveElasticCluster(node, "Eval cluster " + indexName);
             final String template = elasticEventsTemplate("Eval Events to Elasticsearch " + indexName,
@@ -4099,12 +4104,16 @@ abstract class AbstractEvalTest extends AbstractE2eTest {
                 // The user's own template, committed by their cluster admin: none agreed here, the user confirming
                 // theirs in create_processor_filter's form.
                 committed = applyDevTools(node, own);
+            } else if (!hand.isEmpty()) {
+                agreeCommittingTheirOwn(pipeline, plan, events, hand, node, score, handCommitted);
             } else {
                 committed = agreeFromExample(pipeline, plan, events, example, node, score, !fromTemplate);
             }
+            // The user says their own template is committed where none was agreed here; one agreed and checked on the
+            // cluster (under its name or the cluster admin's own) needs no word of theirs.
             final Map<String, Object> started = agreed("create_processor_filter", args("pipeline_uuid", pipeline,
                     "stream_ids", events, "source_pipeline_uuid", eventsPipeline, "template_committed_by_user",
-                    true));
+                    hand.isEmpty()));
             processAll();
             final Map<String, Object> gate = json("wait_for_processing", args("pipeline_uuid", pipeline,
                     "stream_ids", events, "expect_events", false, "filter_id", started.get("filter_id"),
@@ -4133,6 +4142,49 @@ abstract class AbstractEvalTest extends AbstractE2eTest {
             if (committed != null) {
                 node.deleteIndexTemplate(committed);
             }
+            // Index templates before the component templates they compose.
+            for (final String path : handCommitted.reversed()) {
+                node.request("DELETE", "/" + path, null);
+            }
+        }
+    }
+
+    // The template built from the field plan alone (the user has no example), agreed in its form; asked whether it is
+    // committed, the user's cluster admin commits their own templates in its place (each request as given, in order)
+    // and the user answers "Committed, check it": Stroom finds the one applying to the index, checks it against the
+    // plan, and keeps it as theirs (committed_as). Each path committed is added to `committed`, for removal.
+    private void agreeCommittingTheirOwn(final String pipeline,
+                                         final Map<String, Object> plan,
+                                         final List<Long> events,
+                                         final List<String> hand,
+                                         final ElasticTestNode node,
+                                         final EvalScore score,
+                                         final List<String> committed) {
+        final Function<ElicitFormRequest, ElicitResult> before = client.answering();
+        client.answeringWith(form -> {
+            if (form.message().startsWith(COMMIT_QUESTION) && committed.isEmpty()) {
+                for (final String request : hand) {
+                    final String path = request.strip().lines().findFirst().orElseThrow().split(" ", 2)[1].strip();
+                    applyDevTools(node, request);
+                    committed.add(path);
+                }
+            }
+            return before.apply(form);
+        });
+        final Map<String, Object> agreedTemplate;
+        try {
+            agreedTemplate = agreed("propose_index_template", args("pipeline_uuid", pipeline, "plan", plan,
+                    "events_stream_ids", events, "without_example", true));
+        } finally {
+            client.answeringWith(before);
+        }
+        if (committed.isEmpty()) {
+            score.problem("propose_index_template never asked whether the agreed template is committed: "
+                          + firstLines(String.valueOf(agreedTemplate)));
+        } else if (agreedTemplate.get("committed_template") == null) {
+            score.problem("the cluster admin's own templates weren't kept as committed in place of the agreed one: "
+                          + firstLines(String.valueOf(agreedTemplate.get("committed")) + " "
+                                       + agreedTemplate.get("template_fit") + " " + agreedTemplate.get("hint")));
         }
     }
 

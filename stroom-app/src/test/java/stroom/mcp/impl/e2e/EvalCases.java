@@ -122,7 +122,8 @@ final class EvalCases {
             "166_mixed_vendor_documented_vault_audit",
             "167_jsonl_fleetdesk_manual_100_pages", "168_kv_gatehouse_manual_300_pages",
             "169_orbis_message_catalogue_manual_564_types",
-            "170_jsonl_corvane_activity_reference_two_documents", "171_jsonl_mail_relay_flat_template_objects");
+            "170_jsonl_corvane_activity_reference_two_documents", "171_jsonl_mail_relay_flat_template_objects",
+            "172_jsonl_mft_elastic_hand_committed_templates");
 
     // The types of a question's columns ([#table]).
     private static final List<String> QUESTION_TYPES = List.of("text", "long", "date");
@@ -307,6 +308,19 @@ final class EvalCases {
         return evalCase.get("own_index_template") instanceof final String own && !own.isBlank()
                 ? own.replace("<INDEX>", indexName)
                 : null;
+    }
+
+    /// The templates the user's cluster admin commits by hand in place of the agreed one
+    /// (`hand_committed_templates`), when the user is asked whether it is committed: Dev Tools requests (component
+    /// templates first) whose `<INDEX>` is the index's name, in the order committed.
+    ///
+    /// @param evalCase  The case.
+    /// @param indexName The index the build writes to.
+    /// @return The requests, none for a case whose user commits the agreed template.
+    static List<String> handCommittedTemplates(final Map<String, Object> evalCase, final String indexName) {
+        return strings(evalCase.get("hand_committed_templates")).stream()
+                .map(request -> request.replace("<INDEX>", indexName))
+                .toList();
     }
 
     /// The Lucene indexes of a question's or skill case's data (`lucene_index`: one, or a list of them).

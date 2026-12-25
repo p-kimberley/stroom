@@ -268,9 +268,31 @@ class TestEvalCases {
                 .filter(id -> !EvalCases.elasticIndex(EvalCases.load(id)).isEmpty())
                 .toList();
         assertThat(elastic).containsExactly("153_jsonl_mft_elastic_example_template",
-                "162_jsonl_mft_elastic_own_committed_template", "171_jsonl_mail_relay_flat_template_objects");
+                "162_jsonl_mft_elastic_own_committed_template", "171_jsonl_mail_relay_flat_template_objects",
+                "172_jsonl_mft_elastic_hand_committed_templates");
         for (final String id : elastic) {
             final Map<String, Object> evalCase = EvalCases.load(id);
+            final List<String> hand = EvalCases.handCommittedTemplates(evalCase, "eval-172");
+            if (!hand.isEmpty()) {
+                // The cluster admin's own: a component template, then index templates composing it, each covering
+                // the index the build is given, at priorities of their own; the agreed one kept as committed as the
+                // one applying.
+                assertThat(hand).as(id).hasSize(3);
+                assertThat(hand.getFirst()).as(id).startsWith("PUT _component_template/eval-172-mappings\n");
+                final List<IndexTemplates.NamedTemplate> theirs = hand.subList(1, hand.size()).stream()
+                        .map(IndexTemplates::parseTemplate)
+                        .toList();
+                assertThat(theirs).as(id).allSatisfy(template -> {
+                    assertThat(template.body().get("index_patterns")).isEqualTo(List.of("eval-172*"));
+                    assertThat(template.body().get("composed_of")).isEqualTo(List.of("eval-172-mappings"));
+                });
+                assertThat(theirs.stream().map(template -> template.body().get("priority")).distinct()).as(id)
+                        .hasSize(theirs.size());
+                assertThat(EvalCases.map(EvalCases.map(evalCase.get("expected")).get("elastic_index")))
+                        .as(id).containsEntry("committed_as", "<INDEX>-hot");
+                assertThat(EvalCases.ownIndexTemplate(evalCase, "eval-172")).as(id).isNull();
+                continue;
+            }
             if (EvalCases.exampleIndexTemplate(evalCase) == null) {
                 // The user's own template, committed before the build: for the index the build is given, alone.
                 final IndexTemplates.NamedTemplate own = IndexTemplates.parseTemplate(

@@ -4071,6 +4071,40 @@ class TestEvalScore {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void anElasticBuildWhoseTemplateTheClusterAdminCommittedUnderTheirOwnNameIsScoredOnItsName() {
+        final Map<String, Object> evalCase = expecting(Map.of("elastic_index", Map.of("committed_as",
+                "<INDEX>-hot")));
+        final List<Map<String, Object>> docs = List.of(Map.of("type", "ElasticIndex", "name", "F",
+                "index_name", "kestrel-v1"));
+        final Map<String, Object> asTheirs = Map.of("index", "kestrel-v1", "dev_tools", "PUT _index_template/x\n{}",
+                "committed_as", "kestrel-v1-hot");
+        final Map<String, Object> asTheOther = Map.of("index", "kestrel-v1", "dev_tools",
+                "PUT _index_template/x\n{}", "committed_as", "kestrel-v1-default");
+
+        final EvalScore passing = new EvalScore("c");
+        passing.scoreElasticIndex(evalCase, "kestrel-v1", docs, List.of(asTheirs), List.of());
+        // Committed under the agreed name (no committed_as), under the other of their templates, or none kept.
+        final EvalScore agreedName = new EvalScore("c");
+        agreedName.scoreElasticIndex(evalCase, "kestrel-v1", docs, List.of(agreedTemplate("kestrel-v1", "{}")),
+                List.of());
+        final EvalScore other = new EvalScore("c");
+        other.scoreElasticIndex(evalCase, "kestrel-v1", docs, List.of(asTheOther), List.of());
+        final EvalScore none = new EvalScore("c");
+        none.scoreElasticIndex(evalCase, "kestrel-v1", docs, List.of(), List.of());
+
+        assertThat((List<String>) passing.toMap().get("problems")).isEmpty();
+        assertThat((List<String>) agreedName.toMap().get("problems")).containsExactly(
+                "committed as kestrel-v1-hot: the template kept for index 'kestrel-v1' is committed as [null], not "
+                + "'kestrel-v1-hot'");
+        assertThat((List<String>) other.toMap().get("problems")).containsExactly(
+                "committed as kestrel-v1-hot: the template kept for index 'kestrel-v1' is committed as "
+                + "[kestrel-v1-default], not 'kestrel-v1-hot'");
+        assertThat((List<String>) none.toMap().get("problems")).containsExactly(
+                "committed as kestrel-v1-hot: no template is kept for index 'kestrel-v1' with the build's pipelines");
+    }
+
+    @Test
     void anElasticBuildWithNoTemplateAgreedFromAnExampleIsSaidSo() {
         final Map<String, Object> evalCase = expecting(Map.of("elastic_index", Map.of("template", Map.of(
                 "from_example", true, "field_style", Map.of("keyword", Map.of("ignore_above", 512))))));

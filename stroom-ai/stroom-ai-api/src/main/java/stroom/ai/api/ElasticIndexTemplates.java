@@ -36,6 +36,17 @@ public interface ElasticIndexTemplates {
     /// it has no index name or cluster, or its cluster can't be reached.
     IndexTemplates read(DocRef index);
 
+    /// Reads the templates that would apply to an index on a cluster, with the Elastic Cluster document's connection:
+    /// an indexing pipeline names the cluster and the index, and may have no Elastic Index document yet. Needs Read on
+    /// the Elastic Cluster document.
+    ///
+    /// @param cluster   The Elastic Cluster document.
+    /// @param indexName The index name.
+    /// @return The templates, each part with its own outcome.
+    /// @throws ReadException if nothing could be read: the document doesn't exist or the user may not read it, the
+    /// index name is blank, or the cluster can't be reached.
+    IndexTemplates read(DocRef cluster, String indexName);
+
 
     // --------------------------------------------------------------------------------
 

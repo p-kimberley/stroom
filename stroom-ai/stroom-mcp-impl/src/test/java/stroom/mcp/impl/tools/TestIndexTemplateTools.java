@@ -1430,6 +1430,26 @@ class TestIndexTemplateTools {
     }
 
     @Test
+    void testOnCommittedCheckItTheUsersOwnTemplatesAreReadWithTheClusterConnectionBeforeAnyIndexDocNamesTheIndex() {
+        // As builds go, the Elastic Index doc is made once the index holds documents: before then the pipeline's
+        // cluster is read with its own connection.
+        final Map<String, Object> given = args("plan", fittingPlan().toJson(), "example_template", EXAMPLE,
+                "component_templates", COMPONENTS);
+        final Map<String, Object> shown = propose(given);
+        final BuildToolCalls.FormUser user = BuildToolCalls.user(Map.of("value", true))
+                .committing(TemplateReviews.COMMITTED).showingTables();
+
+        final Map<String, Object> agreed = propose(with(given, "reviewed", shown.get("review_id")),
+                committingTheirOwn(user, String.valueOf(shown.get("dev_tools")), false, "keyword"));
+
+        assertThat(String.valueOf(agreed.get("on_cluster"))).isEqualTo(
+                "'acme-hot' is committed to cluster ES_DEV and applies to 'ecs-acme-v2' in place of the agreed "
+                + "'ecs-acme-v2' (read with the cluster's connection): it maps the plan's fields as agreed");
+        assertThat(KeptMapping.readAgreedTemplate(description()).orElseThrow())
+                .containsEntry(TemplateReviews.COMMITTED_AS, "acme-hot");
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void testOnCommittedCheckItTheUsersOwnTemplateMappingAFieldOtherwiseIsShownAboveTheSameQuestionAskedAgain() {
         final Map<String, Object> given = args("plan", fittingPlan().toJson(), "example_template", EXAMPLE,
@@ -1482,9 +1502,18 @@ class TestIndexTemplateTools {
 
     // A user answering the forms whose cluster admin, each time the question whether the template is committed is
     // up, commits templates of their own in the agreed one's place (user.name typed as given, the last type for the
-    // rest of the asks).
+    // rest of the asks), read through the build's Elastic Index doc.
     private UserQuestions committingTheirOwn(final BuildToolCalls.FormUser user,
                                              final String agreedDevTools,
+                                             final String... userNameTypes) {
+        return committingTheirOwn(user, agreedDevTools, true, userNameTypes);
+    }
+
+    // As above, read through the build's Elastic Index doc, or with the pipeline's cluster's connection where no doc
+    // names the index yet.
+    private UserQuestions committingTheirOwn(final BuildToolCalls.FormUser user,
+                                             final String agreedDevTools,
+                                             final boolean throughIndexDoc,
                                              final String... userNameTypes) {
         return new UserQuestions() {
             private int commits;
@@ -1500,7 +1529,8 @@ class TestIndexTemplateTools {
                                     final String intro,
                                     final Map<String, Object> form) {
                 if (String.valueOf(form).contains(TemplateReviews.COMMITTED)) {
-                    theirOwnCommitted(agreedDevTools, userNameTypes[Math.min(commits++, userNameTypes.length - 1)]);
+                    theirOwnCommitted(agreedDevTools, userNameTypes[Math.min(commits++, userNameTypes.length - 1)],
+                            throughIndexDoc);
                 }
                 return user.ask(toolName, callId, intro, form);
             }
@@ -1521,7 +1551,9 @@ class TestIndexTemplateTools {
     // composed of the agreed template's components and 'acme-fields', which holds the agreed template's mappings,
     // user.name typed as given.
     @SuppressWarnings("unchecked")
-    private void theirOwnCommitted(final String agreedDevTools, final String userNameType) {
+    private void theirOwnCommitted(final String agreedDevTools,
+                                   final String userNameType,
+                                   final boolean throughIndexDoc) {
         final IndexTemplates.NamedTemplate agreed = IndexTemplates.parseTemplate(agreedDevTools);
         final Map<String, Object> mappings = (Map<String, Object>) ToolJson.loads(ToolJson.dumps(JsonValues.mapAt(
                 JsonValues.mapAt(agreed.body(), "template"), "mappings")));
@@ -1540,8 +1572,13 @@ class TestIndexTemplateTools {
         theirs.put("priority", 500);
         theirs.put("composed_of", composedOf);
         theirs.put("template", Map.of("settings", Map.of("index", Map.of("lifecycle", Map.of("name", "hot-30d")))));
-        world.elasticIndexDoc("ecs-acme-v2", "acme-hot", ToolJson.dumps(theirs));
-        world.clusterComponentsRead.put("ix-ecs-acme-v2", components);
+        if (throughIndexDoc) {
+            world.elasticIndexDoc("ecs-acme-v2", "acme-hot", ToolJson.dumps(theirs));
+            world.clusterComponentsRead.put("ix-ecs-acme-v2", components);
+        } else {
+            world.clusterTemplateFor("ecs-acme-v2", "acme-hot", ToolJson.dumps(theirs));
+            world.clusterComponentsRead.put("ecs-acme-v2", components);
+        }
     }
 
     // The questions whether the agreed template is committed, in order.

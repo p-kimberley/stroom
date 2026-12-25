@@ -30,6 +30,7 @@ import stroom.ai.impl.tools.documents.KeptMapping;
 import stroom.ai.impl.tools.indexing.IndexingHelpers;
 import stroom.docref.DocRef;
 import stroom.pipeline.shared.PipelineDoc;
+import stroom.search.elastic.shared.ElasticClusterDoc;
 import stroom.search.elastic.shared.ElasticIndexDoc;
 import stroom.util.logging.LambdaLogger;
 import stroom.util.logging.LambdaLoggerFactory;
@@ -46,9 +47,10 @@ import java.util.Optional;
 
 /// Which index template applies, on the cluster, to the index an Elasticsearch indexing pipeline writes to: read by
 /// Stroom through the Elastic Index docs naming that index on the pipeline's cluster, as the user, as a search reads
-/// them. Before indexing starts, so a template not yet committed is found then rather than by the dynamic mapping the
-/// index is made with (otherwise an approval "only once the template is committed" can be accepted early, and
-/// documents indexed with a dynamic mapping the template can no longer change).
+/// them; or, while no doc names it (one is usually made once the index holds documents), with the pipeline's Elastic
+/// Cluster doc's connection, as the user. Before indexing starts, so a template not yet committed is found then
+/// rather than by the dynamic mapping the index is made with (otherwise an approval "only once the template is
+/// committed" can be accepted early, and documents indexed with a dynamic mapping the template can no longer change).
 class ClusterTemplates {
 
     private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(ClusterTemplates.class);
@@ -73,7 +75,7 @@ class ClusterTemplates {
     ///
     /// @param destination Where the pipeline writes ([IndexTemplateAgreements#elasticDestination]).
     /// @return What was read: a template applies (with those that also match), none matches, or it isn't known
-    /// (no Elastic Index doc names the index on that cluster, or none could be read), with why.
+    /// (the pipeline names no index or cluster, or nothing could be read), with why.
     OnCluster read(final Map<String, Object> destination) {
         final String index = NullSafe.get(destination.get("index name"), String::valueOf);
         final String cluster = NullSafe.get(destination.get(IndexTemplateAgreements.CLUSTER_UUID), String::valueOf);
@@ -82,8 +84,10 @@ class ClusterTemplates {
         }
         final List<ElasticIndexDoc> docs = docsFor(index, cluster);
         if (docs.isEmpty()) {
-            return OnCluster.unknown("no Elastic Index doc names '" + index + "' on the pipeline's cluster, so "
-                                     + "Stroom can't read the cluster's templates for it");
+            return NullSafe.isBlankString(cluster)
+                    ? OnCluster.unknown("no Elastic Index doc names '" + index + "' and the pipeline names no "
+                                        + "cluster, so Stroom can't read the cluster's templates for it")
+                    : readWithCluster(index, cluster);
         }
         final List<String> unknown = new ArrayList<>();
         boolean notFound = false;
@@ -148,10 +152,42 @@ class ClusterTemplates {
                         : " (" + devTools.lines().findFirst().orElse("") + ", the request propose_index_template "
                           + "or check_index_template showed for the cluster admin to copy)");
         throw new ToolRefusal("No index template matching Elasticsearch index '" + destination.get("index name")
-                              + "' is on cluster " + destination.get("cluster") + " (read through Elastic Index '"
-                              + onCluster.readThrough() + "'): indexing now would make the index with a dynamic "
+                              + "' is on cluster " + destination.get("cluster") + " (" + onCluster.readVia()
+                              + "): indexing now would make the index with a dynamic "
                               + "mapping that the template can't change later. The cluster admin commits "
                               + toCommit + " first; then " + tool + " again. Nothing was processed.");
+    }
+
+    // The templates applying to the index, read with the pipeline's cluster doc's connection: before any Elastic Index
+    // doc names the index, as one is usually made once the index holds documents.
+    private OnCluster readWithCluster(final String index, final String cluster) {
+        final IndexTemplates read;
+        try {
+            read = elasticIndexTemplatesProvider.get().read(new DocRef(ElasticClusterDoc.TYPE, cluster), index);
+        } catch (final ReadException e) {
+            return OnCluster.unknown("Stroom couldn't read the cluster's index templates: " + e.getMessage());
+        } catch (final RuntimeException e) {
+            LOGGER.debug(() -> LogUtil.message("Templates for index {} on cluster {} not read: {}", index, cluster,
+                    e.getMessage()));
+            return OnCluster.unknown("Stroom couldn't read the cluster's index templates: "
+                                     + NullSafe.nonBlankStringElse(e.getMessage(), e.getClass().getSimpleName()));
+        }
+        final IndexTemplate template = read == null
+                ? null
+                : read.indexTemplate();
+        if (template == null) {
+            return OnCluster.unknown("Stroom couldn't read the cluster's index templates: no index template was read");
+        }
+        if (template.status() == Status.OK && NullSafe.isNonBlankString(template.name())) {
+            return new OnCluster(State.APPLIES, template.name(), template.overlapping().stream()
+                    .map(OverlappingTemplate::name)
+                    .toList(), null, null, template.body(), read.componentTemplates());
+        }
+        if (template.status() == Status.NOT_FOUND) {
+            return new OnCluster(State.NONE, null, List.of(), null, null, null, List.of());
+        }
+        return OnCluster.unknown("Stroom couldn't read the cluster's index templates: "
+                                 + NullSafe.nonBlankStringElse(template.message(), template.status().name()));
     }
 
     // The Elastic Index docs on the cluster that name the index the pipeline writes to.
@@ -210,7 +246,8 @@ class ClusterTemplates {
     /// @param state       What is known.
     /// @param applies     The template that applies, for [State#APPLIES], else null.
     /// @param overlapping The other templates that match but don't apply, highest priority first.
-    /// @param readThrough The Elastic Index doc the templates were read through, or null.
+    /// @param readThrough The Elastic Index doc the templates were read through, or null where they were read with the
+    ///                    cluster doc's connection, or not read.
     /// @param why         Why it isn't known, for [State#UNKNOWN], else null.
     /// @param body        The applying template as Elasticsearch returns it (JSON), for [State#APPLIES], else null.
     /// @param components  The component templates the applying template is composed of, in its order, each as read
@@ -232,6 +269,14 @@ class ClusterTemplates {
 
         static OnCluster unknown(final String why) {
             return new OnCluster(State.UNKNOWN, null, List.of(), null, why, null, List.of());
+        }
+
+        /// @return How the templates were read, for a message: through an Elastic Index doc, or with the cluster's
+        ///         connection.
+        String readVia() {
+            return readThrough == null
+                    ? "read with the cluster's connection"
+                    : "read through Elastic Index '" + readThrough + "'";
         }
 
         /// @param name A template's name.

@@ -18,6 +18,7 @@ package stroom.search.elastic.template;
 
 import stroom.ai.api.ElasticIndexTemplates;
 import stroom.docref.DocRef;
+import stroom.search.elastic.shared.ElasticClusterDoc;
 import stroom.search.elastic.shared.ElasticIndexDoc;
 import stroom.search.elastic.template.ElasticIndexTemplateReader.ReadFailure;
 import stroom.util.logging.LambdaLogger;
@@ -33,7 +34,8 @@ import java.util.Objects;
 
 /// Stroom AI's way to read an Elastic Index doc's templates ([ElasticIndexTemplates]), with the same reading as
 /// the REST endpoint ([ElasticIndexTemplateReader]): READ checked on the index doc, and the templates read with
-/// its cluster connection.
+/// its cluster connection; or, for an index no doc names yet, READ checked on the Elastic Cluster doc and the
+/// templates read with its connection.
 public class AiElasticIndexTemplates implements ElasticIndexTemplates {
 
     private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(AiElasticIndexTemplates.class);
@@ -61,6 +63,26 @@ public class AiElasticIndexTemplates implements ElasticIndexTemplates {
                     index.getUuid(), e.getMessage()));
             throw new ReadException(Reason.NOT_FOUND,
                     LogUtil.message("Elastic Index {} not found", index.getUuid()));
+        } catch (final ReadFailure e) {
+            throw new ReadException(reasonOf(e), e.getMessage());
+        }
+    }
+
+    @Override
+    public IndexTemplates read(final DocRef cluster, final String indexName) {
+        Objects.requireNonNull(cluster, "cluster");
+        if (!ElasticClusterDoc.TYPE.equals(cluster.getType())) {
+            throw new ReadException(Reason.NOT_FOUND,
+                    LogUtil.message("Elastic Cluster {} not found", cluster.getUuid()));
+        }
+        try {
+            return toIndexTemplates(reader.read(cluster, indexName));
+        } catch (final PermissionException e) {
+            // Not told apart from a doc that doesn't exist
+            LOGGER.debug(() -> LogUtil.message("No permission to read Elastic Cluster {}: {}",
+                    cluster.getUuid(), e.getMessage()));
+            throw new ReadException(Reason.NOT_FOUND,
+                    LogUtil.message("Elastic Cluster {} not found", cluster.getUuid()));
         } catch (final ReadFailure e) {
             throw new ReadException(reasonOf(e), e.getMessage());
         }

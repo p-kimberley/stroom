@@ -237,6 +237,52 @@ class TestAiElasticIndexTemplates {
         assertThat(e.getMessage()).isEqualTo("Connection refused");
     }
 
+    @Test
+    void testReadsTemplatesForAnIndexNameWithTheClusterDocsConnection() throws IOException {
+        // An indexing pipeline names the cluster doc and the index name, with no Elastic Index doc yet.
+        when(documentResourceHelper.read(elasticClusterStore, CLUSTER_REF)).thenReturn(ElasticClusterDoc.builder()
+                .uuid(CLUSTER_REF.getUuid())
+                .name(CLUSTER_REF.getName())
+                .connection(CONNECTION)
+                .build());
+        givenClient();
+        when(elasticIndexTemplateService.read(eq("ecs-keycloak-v1"), any())).thenReturn(
+                new ElasticIndexTemplatesResponse("ecs-keycloak-v1", null, null,
+                        new IndexTemplate(Status.OK, "ecs-keycloak", "{}", List.of(), null), List.of()));
+
+        final IndexTemplates read = elasticIndexTemplates.read(CLUSTER_REF, " ecs-keycloak-v1 ");
+
+        assertThat(read.indexTemplate().name()).isEqualTo("ecs-keycloak");
+        // Read as the caller, Read checked on the cluster doc, not as the processing user
+        verifyNoInteractions(securityContext, elasticIndexStore);
+    }
+
+    @Test
+    void testAnIndexNamesTemplatesNeedReadOnTheClusterDoc() {
+        when(documentResourceHelper.read(elasticClusterStore, CLUSTER_REF))
+                .thenThrow(new PermissionException(null, "You do not have permission"));
+
+        final Throwable thrown = catchThrowable(() -> elasticIndexTemplates.read(CLUSTER_REF, "ecs-keycloak-v1"));
+
+        assertThat(thrown).isInstanceOf(ReadException.class).hasMessage("Elastic Cluster cluster-uuid not found");
+        assertThat(((ReadException) thrown).getReason()).isEqualTo(Reason.NOT_FOUND);
+        verifyNoInteractions(elasticClientCache);
+    }
+
+    @Test
+    void testAnIndexNamesTemplatesNeedAClusterDocAndAName() throws IOException {
+        final Throwable wrongType = catchThrowable(() -> elasticIndexTemplates.read(INDEX_REF, "ecs-keycloak-v1"));
+        final Throwable blank = catchThrowable(() -> elasticIndexTemplates.read(CLUSTER_REF, " "));
+        when(documentResourceHelper.read(elasticClusterStore, CLUSTER_REF))
+                .thenThrow(new DocumentNotFoundException(CLUSTER_REF));
+        final Throwable missing = catchThrowable(() -> elasticIndexTemplates.read(CLUSTER_REF, "ecs-keycloak-v1"));
+
+        assertThat(((ReadException) wrongType).getReason()).isEqualTo(Reason.NOT_FOUND);
+        assertThat(((ReadException) blank).getReason()).isEqualTo(Reason.NOT_CONFIGURED);
+        assertThat(((ReadException) missing).getReason()).isEqualTo(Reason.CLUSTER_UNAVAILABLE);
+        verify(elasticIndexTemplateService, never()).read(any(), any());
+    }
+
     private ReadException assertReason(final DocRef docRef, final Reason reason) {
         final Throwable thrown = catchThrowable(() -> elasticIndexTemplates.read(docRef));
         assertThat(thrown).isInstanceOf(ReadException.class);

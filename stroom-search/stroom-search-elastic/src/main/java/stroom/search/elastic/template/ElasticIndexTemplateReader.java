@@ -120,6 +120,37 @@ public class ElasticIndexTemplateReader {
         }
     }
 
+    /// Reads the templates that would apply to an index name on a cluster, with the cluster doc's connection, as the
+    /// caller: an indexing pipeline names the cluster doc and the index name, and may have no Elastic Index doc yet.
+    ///
+    /// @param clusterRef The Elastic Cluster doc, of type [ElasticClusterDoc#TYPE].
+    /// @param indexName  The index name.
+    /// @return The templates, each part with its own outcome.
+    /// @throws stroom.util.shared.PermissionException if the caller may not read the cluster doc.
+    /// @throws ReadFailure                            if the index name is blank, or the cluster doc doesn't exist or
+    ///                                                can't be reached.
+    public ElasticIndexTemplatesResponse read(final DocRef clusterRef, final String indexName) {
+        if (NullSafe.isBlankString(indexName)) {
+            throw new ReadFailure(Failure.NO_INDEX_NAME, "Elasticsearch index name not specified");
+        }
+        final ElasticClusterDoc cluster = readClusterDocAsCaller(clusterRef);
+        try {
+            return elasticClientCacheProvider.get().contextResult(cluster.getConnection(), client -> {
+                final Rest5Client restClient = getRestClient(client);
+                try {
+                    return elasticIndexTemplateServiceProvider.get()
+                            .read(indexName.strip(), endpoint -> get(restClient, endpoint));
+                } catch (final IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+        } catch (final UncheckedIOException e) {
+            LOGGER.debug(() -> LogUtil.message("Unable to reach Elasticsearch cluster '{}': {}",
+                    cluster.getName(), e.getCause().getMessage()), e);
+            throw new ReadFailure(Failure.CLUSTER_UNREACHABLE, e.getCause().getMessage());
+        }
+    }
+
     /// Says whether an index name already stands for something on a cluster, and how many documents it holds, with
     /// the cluster doc's connection, as the caller: an indexing pipeline names the cluster doc and the index name, and
     /// may have no Elastic Index doc yet.
@@ -130,16 +161,7 @@ public class ElasticIndexTemplateReader {
     /// @throws stroom.util.shared.PermissionException if the caller may not read the cluster doc.
     /// @throws ReadFailure                            if the cluster doc doesn't exist or can't be reached.
     public Presence presence(final DocRef clusterRef, final String indexName) {
-        final ElasticClusterDoc cluster;
-        try {
-            cluster = documentResourceHelperProvider.get().read(elasticClusterStoreProvider.get(), clusterRef);
-        } catch (final DocumentNotFoundException e) {
-            throw new ReadFailure(Failure.CLUSTER_NOT_FOUND, e.getMessage());
-        }
-        if (cluster == null || cluster.getConnection() == null) {
-            throw new ReadFailure(Failure.CLUSTER_NOT_FOUND, LogUtil.message(
-                    "Elasticsearch cluster {} not found", clusterRef.getUuid()));
-        }
+        final ElasticClusterDoc cluster = readClusterDocAsCaller(clusterRef);
         try {
             return elasticClientCacheProvider.get().contextResult(cluster.getConnection(), client -> {
                 final Rest5Client restClient = getRestClient(client);
@@ -164,16 +186,7 @@ public class ElasticIndexTemplateReader {
     /// @throws stroom.util.shared.PermissionException if the caller may not read the cluster doc.
     /// @throws ReadFailure                            if the cluster doc doesn't exist or can't be reached.
     public Templates templates(final DocRef clusterRef) {
-        final ElasticClusterDoc cluster;
-        try {
-            cluster = documentResourceHelperProvider.get().read(elasticClusterStoreProvider.get(), clusterRef);
-        } catch (final DocumentNotFoundException e) {
-            throw new ReadFailure(Failure.CLUSTER_NOT_FOUND, e.getMessage());
-        }
-        if (cluster == null || cluster.getConnection() == null) {
-            throw new ReadFailure(Failure.CLUSTER_NOT_FOUND, LogUtil.message(
-                    "Elasticsearch cluster {} not found", clusterRef.getUuid()));
-        }
+        final ElasticClusterDoc cluster = readClusterDocAsCaller(clusterRef);
         try {
             return elasticClientCacheProvider.get().contextResult(cluster.getConnection(), client -> {
                 final Rest5Client restClient = getRestClient(client);
@@ -236,6 +249,21 @@ public class ElasticIndexTemplateReader {
                     LogUtil.message("Elastic Index {} not found", docRef.getUuid()));
         }
         return index;
+    }
+
+    // Checks the caller has READ on the cluster doc, throwing a PermissionException if not
+    private ElasticClusterDoc readClusterDocAsCaller(final DocRef clusterRef) {
+        final ElasticClusterDoc cluster;
+        try {
+            cluster = documentResourceHelperProvider.get().read(elasticClusterStoreProvider.get(), clusterRef);
+        } catch (final DocumentNotFoundException e) {
+            throw new ReadFailure(Failure.CLUSTER_NOT_FOUND, e.getMessage());
+        }
+        if (cluster == null || cluster.getConnection() == null) {
+            throw new ReadFailure(Failure.CLUSTER_NOT_FOUND, LogUtil.message(
+                    "Elasticsearch cluster {} not found", clusterRef.getUuid()));
+        }
+        return cluster;
     }
 
     // Read as the processing user, as a search reads it, since READ on the index doc is what grants access

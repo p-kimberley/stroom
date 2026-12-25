@@ -7369,9 +7369,12 @@ For Elasticsearch, the index template agreed with the user for the pipeline's cu
 instead confirms in a form that their own is committed, and that is kept with the pipeline. Without an Elasticsearch
 template on the cluster first, the index is made with dynamic mappings the template can't change later, so the call
 is refused while Stroom reads that no index template matching the index is on the cluster
-(`ClusterTemplates`, read through the Elastic Index docs naming the index on the pipeline's cluster),
-naming the template to commit (`ClusterTemplates.refuseWithoutTemplate`, which reprocess_streams shares); where the
-templates can't be read (no such doc, or the cluster refuses), the approval still asks the user. A further run of
+(`ClusterTemplates`, read through the Elastic Index docs naming the index on the pipeline's cluster, or, while no
+doc names it yet, as builds usually make the doc once the index holds documents, with the pipeline's Elastic Cluster
+doc's connection: `ElasticIndexTemplates.read(cluster, indexName)`, Read checked on the cluster doc, as
+`ElasticIndexPresence` checks it), naming the template to commit (`ClusterTemplates.refuseWithoutTemplate`, which
+reprocess_streams shares); where the templates can't be read (the pipeline names no cluster, or the cluster refuses),
+the approval still asks the user. A further run of
 Events streams new to an index this pipeline already wrote to (`IndexingRuns.furtherRun`) adds them, nothing dropped
 (`adds to the index` in the approval, `index_run` in the reply), while its indexing code is the code it last indexed
 with (`IndexingCode`, recorded as `indexed_with` in its build record entry: the pipeline, its XSLTs and their imports,

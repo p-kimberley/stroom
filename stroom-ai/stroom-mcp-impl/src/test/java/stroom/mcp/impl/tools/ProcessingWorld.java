@@ -107,14 +107,30 @@ final class ProcessingWorld {
     // The component templates the applying template is composed of, as read, by the doc's uuid: none, unless a test
     // says.
     final Map<String, List<ComponentTemplate>> clusterComponentsRead = new LinkedHashMap<>();
+    // The index template Stroom reads as applying to an index no Elastic Index doc names yet, with the pipeline's
+    // cluster's connection, by index name: none read (the cluster can't be reached), unless a test says.
+    final Map<String, IndexTemplate> clusterTemplatesReadByName = new LinkedHashMap<>();
     final ClusterTemplates clusterTemplates = new ClusterTemplates(new PipelineIndex(() -> feeds.docFinder,
-            world.documentAccess), world.documentAccess, () -> index -> {
-                final IndexTemplate template = clusterTemplatesRead.get(index.getUuid());
-                if (template == null) {
-                    throw new ReadException(Reason.CLUSTER_UNAVAILABLE, "Cluster ES_DEV can't be reached");
+            world.documentAccess), world.documentAccess, () -> new ElasticIndexTemplates() {
+                @Override
+                public IndexTemplates read(final DocRef index) {
+                    final IndexTemplate template = clusterTemplatesRead.get(index.getUuid());
+                    if (template == null) {
+                        throw new ReadException(Reason.CLUSTER_UNAVAILABLE, "Cluster ES_DEV can't be reached");
+                    }
+                    return new IndexTemplates(index.getName(), null, null, template,
+                            clusterComponentsRead.getOrDefault(index.getUuid(), List.of()));
                 }
-                return new IndexTemplates(index.getName(), null, null, template,
-                        clusterComponentsRead.getOrDefault(index.getUuid(), List.of()));
+
+                @Override
+                public IndexTemplates read(final DocRef cluster, final String indexName) {
+                    final IndexTemplate template = clusterTemplatesReadByName.get(indexName);
+                    if (template == null) {
+                        throw new ReadException(Reason.CLUSTER_UNAVAILABLE, "Cluster ES_DEV can't be reached");
+                    }
+                    return new IndexTemplates(indexName, null, null, template,
+                            clusterComponentsRead.getOrDefault(indexName, List.of()));
+                }
             });
     // Which pipelines are templates: none, unless a test says.
     final PipelineTemplates templates = Mockito.mock(PipelineTemplates.class);
@@ -269,6 +285,19 @@ final class ProcessingWorld {
                 .indexName(indexName).clusterRef(CLUSTER).build());
         listsEveryPipelineAndIndexDoc();
         clusterTemplatesRead.put(ref.getUuid(), applies == null
+                ? new IndexTemplate(ElasticIndexTemplates.Status.NOT_FOUND, null, null, List.of(),
+                        "No index template matches '" + indexName + "'")
+                : new IndexTemplate(ElasticIndexTemplates.Status.OK, applies, body, List.of(), null));
+    }
+
+    /// Sets the index template Stroom reads, with the pipeline's cluster's connection, as applying to an index no
+    /// Elastic Index doc names yet, as Elasticsearch returns it.
+    ///
+    /// @param indexName The index name.
+    /// @param applies   The template that applies, or null for none matching.
+    /// @param body      The applying template's body, as `GET _index_template` returns it.
+    void clusterTemplateFor(final String indexName, final String applies, final String body) {
+        clusterTemplatesReadByName.put(indexName, applies == null
                 ? new IndexTemplate(ElasticIndexTemplates.Status.NOT_FOUND, null, null, List.of(),
                         "No index template matches '" + indexName + "'")
                 : new IndexTemplate(ElasticIndexTemplates.Status.OK, applies, body, List.of(), null));

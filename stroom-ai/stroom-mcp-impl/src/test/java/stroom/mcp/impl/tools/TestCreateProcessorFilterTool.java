@@ -603,6 +603,27 @@ class TestCreateProcessorFilterTool {
         assertThat(w.created).isEmpty();
     }
 
+    // The Elastic Index doc is usually made once the index holds documents: before then the cluster is read with the
+    // pipeline's cluster's connection, so the first run is held too.
+    @Test
+    void elasticsearchIndexingIsRefusedWhileNoMatchingTemplateIsOnTheClusterBeforeAnyIndexDocNamesTheIndex() {
+        elasticInBuild(ProcessingWorld.agreed("PUT _index_template/ecs-acme-v2\n{}"));
+        w.clusterTemplateFor("ecs-acme-v2", null, null);
+        final BuildToolCalls.FormUser user = BuildToolCalls.user(Map.of("value", true));
+
+        final ToolResult called = call(Map.of("stream_ids", List.of(6), "source_pipeline_uuid", "ev"),
+                user.context());
+
+        assertThat(called.text()).contains("No index template matching Elasticsearch index 'ecs-acme-v2' is on "
+                                           + "cluster ES_DEV (read with the cluster's connection)");
+        assertThat(w.created).isEmpty();
+
+        w.clusterTemplateFor("ecs-acme-v2", "ecs-acme-v2", "{}");
+        final Gated gated = gatedThrough(Map.of("stream_ids", List.of(6), "source_pipeline_uuid", "ev"));
+        assertThat(gated.statuses()).last().isEqualTo("needs_approval");
+        assertThat(w.created.getLast().isEnabled()).isTrue();
+    }
+
     @Test
     void elasticsearchIndexingIsApprovedWhenATemplateMatchingTheIndexIsOnTheCluster() {
         elasticInBuild(ProcessingWorld.agreed("PUT _index_template/ecs-acme-v2\n{}"));

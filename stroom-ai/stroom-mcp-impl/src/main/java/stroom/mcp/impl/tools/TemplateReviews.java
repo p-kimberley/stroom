@@ -505,8 +505,8 @@ class TemplateReviews {
                                                 final Map<String, Object> destination) {
         result.put("committed_template", onCluster.applies());
         result.put("on_cluster", "'" + onCluster.applies() + "' is committed to cluster " + destination.get("cluster")
-                                 + " and applies to '" + destination.get("index name") + "' (read through Elastic "
-                                 + "Index '" + onCluster.readThrough() + "'): it is the template given");
+                                 + " and applies to '" + destination.get("index name") + "' ("
+                                 + onCluster.readVia() + "): it is the template given");
         result.put("hint", "This is the index template already on the cluster for the index, committed: nothing to "
                            + "agree or commit, and no request for the cluster admin. To index with it as it is: "
                            + ToolName.CREATE_PROCESSOR_FILTER.id() + " with "
@@ -822,8 +822,8 @@ class TemplateReviews {
                                                         final ClusterTemplates.OnCluster onCluster,
                                                         final TemplateFit.Fit fit) {
         result.put("on_cluster", "'" + onCluster.applies() + "' is committed to cluster " + cluster + " and applies "
-                                 + "to '" + index + "' in place of the agreed '" + name + "' (read through Elastic "
-                                 + "Index '" + onCluster.readThrough() + "'): it maps the plan's fields as agreed");
+                                 + "to '" + index + "' in place of the agreed '" + name + "' ("
+                                 + onCluster.readVia() + "): it maps the plan's fields as agreed");
         result.put("committed_template", onCluster.applies());
         result.put(TEMPLATE_FIT, fitSaid(fit));
         result.put("hint", "The user's own index template '" + onCluster.applies() + "' applies to the index and "
@@ -894,7 +894,7 @@ class TemplateReviews {
                                                  final Object index,
                                                  final ClusterTemplates.OnCluster onCluster) {
         result.put("on_cluster", "'" + name + "' is committed to cluster " + cluster + " and applies to '" + index
-                                 + "' (read through Elastic Index '" + onCluster.readThrough() + "')");
+                                 + "' (" + onCluster.readVia() + ")");
         result.put("hint", "The user agreed this index template, it is kept with the pipeline, and it is on the "
                            + "cluster (on_cluster): create_processor_filter next; its approval starts indexing.");
         return result;

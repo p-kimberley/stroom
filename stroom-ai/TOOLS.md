@@ -5082,7 +5082,7 @@ streams.
   `table` (shown to the user as it is: `### Promoted: build '...'`; `#### Where the build's documents went`, the
   layout as a tree of folders in a code block (`PromotionLayout.promotionList`: new folders marked `(new)`, each
   document as `<name> (<kind>)`, e.g. `ACME-V1.0-Events (translation pipeline)`), then what is updated from working
-  copies, left in the workspace or not promoted, as sentences, then `Folders:` linking each folder holding documents
+  copies, left in the workspace or not promoted, as sentences, then `Folders:` and a list item linking each folder holding documents
   (or, for one not made, the nearest folder above it that exists: a code block can't link); the tidy-up in the past tense (`PromotionTidyUp.tidiedShown`: `#### Test data removed`, and
   `#### Test data not removed, left in the workspace` with each failure or skip and why), or `#### Test data kept`
   when the user unticked it (`PromotionTidyUp.keptShown`: each item by what it is and where it is, a new feed's

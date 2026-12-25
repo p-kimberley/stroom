@@ -229,8 +229,21 @@ class TestPromotionLayout {
                                    + "first)\n"
                                    + "```\n\n"
                                    + "Left in the workspace: feed ACME-MCP-TEST.\n\n"
-                                   + "Folders: [System/Feeds/Events/Acme](?open=System/Feeds/Events/Acme)")
+                                   + "Folders:\n\n- [System/Feeds/Events/Acme](?open=System/Feeds/Events/Acme)")
                 .doesNotContain("ACME-GONE", "- **");
+    }
+
+    @Test
+    void eachLinkedFolderIsAnItemOfItsOwn() {
+        final List<PromotionLayout.Step> plan = List.of(
+                step(PipelineDoc.TYPE, "ACME-V1.1-Events", PromotionLayout.MOVE, "System/Feeds/Acme/Events/V1.1"),
+                step(PipelineDoc.TYPE, "ACME-V1.1-Indexing", PromotionLayout.MOVE, "System/Feeds/Acme/Indexing/V1.1"));
+
+        final String list = layout.promotionList(plan, List.of(), Set.of(), path -> "?open=" + path);
+
+        assertThat(list).endsWith("Folders:\n\n"
+                                  + "- [System/Feeds/Acme/Events/V1.1](?open=System/Feeds/Acme/Events/V1.1)\n"
+                                  + "- [System/Feeds/Acme/Indexing/V1.1](?open=System/Feeds/Acme/Indexing/V1.1)");
     }
 
     @Test

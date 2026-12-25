@@ -618,7 +618,7 @@ class PromotionLayout {
                 .map(entry -> "[" + entry.getKey() + "](" + entry.getValue() + ")")
                 .toList();
         if (!links.isEmpty()) {
-            out.add("Folders: " + String.join(", ", links));
+            out.add("Folders:\n\n" + String.join("\n", links.stream().map(link -> "- " + link).toList()));
         }
         return String.join("\n\n", out);
     }

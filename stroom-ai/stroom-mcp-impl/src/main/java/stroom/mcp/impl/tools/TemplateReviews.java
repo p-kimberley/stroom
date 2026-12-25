@@ -69,6 +69,9 @@ class TemplateReviews {
 
     // The agreed template's component templates, as Dev Tools requests, kept with it.
     static final String COMPONENT_REQUESTS = "component_requests";
+    // The keys of a template tool's result said first, in this order: whether the template is on the cluster.
+    private static final List<String> CLUSTER_STATUS_FIRST = List.of("on_cluster", "committed", "committed_template",
+            "agreed", "cluster");
 
     private final Consent consent;
     private final IndexingMemory memory;
@@ -462,7 +465,7 @@ class TemplateReviews {
                            + ToolName.CREATE_PROCESSOR_FILTER.id() + " with "
                            + CreateProcessorFilterTool.TEMPLATE_COMMITTED_BY_USER_ARG + "=true (its form asks the "
                            + "user to confirm). Tell the user any pipeline_changes or notes first.");
-        return result;
+        return clusterStatusFirst(result);
     }
 
     // A template's JSON, compared as Elasticsearch keeps it: every value as text (a number given where it returns a
@@ -508,6 +511,34 @@ class TemplateReviews {
                                        final String name,
                                        final Map<String, Object> destination,
                                        final List<Long> streamIds) {
+        return clusterStatusFirst(settled(call, context, action, result, pipelineUuid, name, destination, streamIds));
+    }
+
+    /// The result with whether the template is on the cluster first (`on_cluster`, `committed`,
+    /// `committed_template`, `agreed`, `cluster`), then the rest as it was: saved to a file for its size, the
+    /// result's first lines say it, not its 200th (the template and its request come before it otherwise).
+    ///
+    /// @param result A template tool's result.
+    /// @return A copy, its cluster status first.
+    static Map<String, Object> clusterStatusFirst(final Map<String, Object> result) {
+        final Map<String, Object> out = new LinkedHashMap<>();
+        CLUSTER_STATUS_FIRST.stream()
+                .filter(result::containsKey)
+                .forEach(key -> out.put(key, result.get(key)));
+        result.forEach(out::putIfAbsent);
+        return out;
+    }
+
+    // As afterAgreement, before its cluster status is put first.
+    @SuppressWarnings("checkstyle:ParameterNumber")
+    private Map<String, Object> settled(final ToolCall call,
+                                        final ToolCallContext context,
+                                        final String action,
+                                        final Map<String, Object> result,
+                                        final String pipelineUuid,
+                                        final String name,
+                                        final Map<String, Object> destination,
+                                        final List<Long> streamIds) {
         final String devTools = NullSafe.string((String) result.get("dev_tools"));
         final Object cluster = destination.get("cluster");
         final Object index = destination.get("index name");

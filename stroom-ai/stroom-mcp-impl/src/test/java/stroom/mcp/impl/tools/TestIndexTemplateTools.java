@@ -166,6 +166,7 @@ class TestIndexTemplateTools {
         assertThat(checked).containsEntry("compatible", true).containsEntry("committed_template", "acme-own")
                 .doesNotContainKey("status").doesNotContainKey("user_actions").doesNotContainKey("dev_tools")
                 .doesNotContainKey("agreed");
+        assertThat(new ArrayList<>(checked.keySet())).startsWith("on_cluster", "committed_template");
         assertThat(String.valueOf(checked.get("on_cluster"))).isEqualTo("'acme-own' is committed to cluster ES_DEV "
                                                                          + "and applies to 'ecs-acme-v2' (read "
                                                                          + "through Elastic Index 'ecs-acme-v2'): "
@@ -1231,6 +1232,8 @@ class TestIndexTemplateTools {
         assertThat(String.valueOf(agreed.get("hint"))).contains("create_processor_filter next");
         // Nothing left for the cluster admin to copy.
         assertThat(agreed).doesNotContainKey("user_actions");
+        // Whether it is on the cluster said first: saved to a file for its size, the result's first lines say it.
+        assertThat(new ArrayList<>(agreed.keySet())).startsWith("on_cluster", "agreed", "cluster");
     }
 
     @Test
@@ -1251,6 +1254,7 @@ class TestIndexTemplateTools {
         assertThat(String.valueOf(agreed.get("hint"))).contains("tell them what on_cluster says")
                 .contains("Don't create_processor_filter before it is on the cluster");
         assertThat(agreed).containsKey("user_actions");
+        assertThat(new ArrayList<>(agreed.keySet())).startsWith("on_cluster", "committed", "agreed", "cluster");
         // Asked again in the same call whether to check again, each its own question, until the asks ran out.
         final List<String> checks = checkAgainQuestions(user);
         assertThat(checks).hasSize(TemplateReviews.MAX_COMMIT_ASKS - 1).doesNotHaveDuplicates();

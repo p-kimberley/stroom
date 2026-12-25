@@ -282,6 +282,44 @@ class TestFieldPlan {
     }
 
     @Test
+    void anExamplesOwnIndexIgnoreAboveWinsAndWithoutOneThePlansIsAdded() {
+        final FieldPlan plan = FieldPlan.of("elasticsearch", "x", "@timestamp", FIELDS.subList(0, 4));
+        final Map<String, Object> planned = JsonValues.map(plan.elasticTemplate("x", ECS).get("body"));
+        final Map<String, Object> withOwn = IndexingFixtures.json("""
+                {"index_patterns": ["x*"], "template": {"settings": {"index.mapping.ignore_above": 256},
+                 "mappings": {"properties": {}}}}""");
+        final Map<String, Object> without = IndexingFixtures.json("""
+                {"index_patterns": ["x*"], "template": {"settings": {"index": {"number_of_shards": 3}},
+                 "mappings": {"properties": {}}}}""");
+
+        final Map<String, Object> kept = JsonValues.mapAt(JsonValues.mapAt(ExampleTemplates.fromExample(planned,
+                withOwn, Map.of(), true, List.of(), List.of(), false, ECS).body(), "template"), "settings");
+        final Map<String, Object> added = JsonValues.mapAt(JsonValues.mapAt(ExampleTemplates.fromExample(planned,
+                without, Map.of(), true, List.of(), List.of(), false, ECS).body(), "template"), "settings");
+
+        assertThat(TemplateMappings.indexIgnoreAbove(kept)).contains(256);
+        assertThat(ToolJson.dumps(kept)).doesNotContain("8191");
+        assertThat(TemplateMappings.indexIgnoreAbove(added)).contains(PlanTemplates.KEYWORD_IGNORE_ABOVE);
+        assertThat(ToolJson.dumps(added)).contains("\"number_of_shards\": 3");
+    }
+
+    @Test
+    void theIndexIgnoreAboveIsReadInEachFormElasticsearchTakes() {
+        assertThat(TemplateMappings.indexIgnoreAbove(IndexingFixtures.json(
+                "{\"index\": {\"mapping\": {\"ignore_above\": 100}}}"))).contains(100);
+        assertThat(TemplateMappings.indexIgnoreAbove(IndexingFixtures.json(
+                "{\"index\": {\"mapping.ignore_above\": \"200\"}}"))).contains(200);
+        assertThat(TemplateMappings.indexIgnoreAbove(IndexingFixtures.json(
+                "{\"index.mapping\": {\"ignore_above\": 300}}"))).contains(300);
+        assertThat(TemplateMappings.indexIgnoreAbove(IndexingFixtures.json(
+                "{\"index.mapping.ignore_above\": 400}"))).contains(400);
+        assertThat(TemplateMappings.indexIgnoreAbove(IndexingFixtures.json(
+                "{\"index.mapping.ignore_above\": \"lots\"}"))).isEmpty();
+        assertThat(TemplateMappings.indexIgnoreAbove(Map.of())).isEmpty();
+        assertThat(TemplateMappings.indexIgnoreAbove(null)).isEmpty();
+    }
+
+    @Test
     void documentsAreNestedWhateverSubobjectsSaysAndAValueCannotAlsoBeAnObject() {
         final List<PlannedField> fields = FIELDS.subList(0, 4);
         final FieldPlan flat = IndexingFixtures.withSubobjects(FieldPlan.of("elasticsearch", "x", "@timestamp", fields),

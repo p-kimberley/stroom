@@ -275,8 +275,12 @@ public class ElasticIgnoredFieldsService implements ElasticIgnoredFields {
         return out;
     }
 
-    // A field's mapping; a keyword or wildcard without an ignore_above of its own takes the index's (a flattened field
-    // doesn't).
+    /// A field's type and `ignore_above`: a keyword or wildcard field without an `ignore_above` of its own takes the
+    /// index's (a flattened field doesn't).
+    ///
+    /// @param property         The field's mapping.
+    /// @param indexIgnoreAbove The index's `index.mapping.ignore_above`, or null for none.
+    /// @return The field's type and the limit its values are dropped past, if any.
     static Mapped mapped(final Property property, final Integer indexIgnoreAbove) {
         final String type = property._kind().jsonValue();
         final Integer ignoreAbove;

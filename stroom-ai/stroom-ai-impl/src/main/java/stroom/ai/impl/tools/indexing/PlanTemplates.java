@@ -128,7 +128,6 @@ final class PlanTemplates {
         return indexMapping(mapping);
     }
 
-
     // The settings that keep a document whatever its dynamic fields' names bring, as index.mapping settings:
     // ignore_malformed, so a value its name's type can't take (a name first seen as a number, later as text) is left
     // unindexed, listed in the document's _ignored, rather than the document refused; and

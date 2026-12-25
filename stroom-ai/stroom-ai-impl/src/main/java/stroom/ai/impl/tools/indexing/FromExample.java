@@ -313,10 +313,17 @@ final class FromExample {
             return null;
         }
         final Map<String, Object> planned = JsonValues.deepCopy(JsonValues.mapOrEmpty(plannedSettings));
-        if (TemplateMappings.indexIgnoreAbove(JsonValues.mapOrEmpty(settings)).isPresent()) {
-            // The example's own index.mapping.ignore_above wins over the plan's.
-            JsonValues.mapOrEmpty(JsonValues.mapOrEmpty(planned.get("index")).get("mapping"))
-                    .remove(PlanTemplates.IGNORE_ABOVE_SETTING);
+        if (TemplateMappings.indexIgnoreAbove(JsonValues.mapOrEmpty(settings)).isPresent()
+            && planned.get("index") instanceof final Map<?, ?> index
+            && index.get("mapping") instanceof final Map<?, ?> mapping) {
+            // The example's own index.mapping.ignore_above wins over the plan's; nothing empty is left behind.
+            mapping.remove(PlanTemplates.IGNORE_ABOVE_SETTING);
+            if (mapping.isEmpty()) {
+                index.remove("mapping");
+            }
+            if (index.isEmpty()) {
+                planned.remove("index");
+            }
         }
         return TemplateMappings.merge(JsonValues.deepCopy(JsonValues.mapOrEmpty(settings)), planned);
     }

@@ -18,6 +18,8 @@ package stroom.mcp.impl.tools;
 
 import stroom.ai.api.ElasticIndexPresence.Presence;
 import stroom.ai.api.ElasticIndexPresence.State;
+import stroom.ai.api.ElasticIndexTemplates;
+import stroom.ai.api.ElasticIndexTemplates.ComponentTemplate;
 import stroom.ai.impl.UserActions;
 import stroom.ai.impl.tools.JsonValues;
 import stroom.ai.impl.tools.StroomLinks;
@@ -33,6 +35,7 @@ import stroom.ai.impl.tools.documents.KeptMapping;
 import stroom.ai.impl.tools.indexing.Discovery;
 import stroom.ai.impl.tools.indexing.EcsSchema;
 import stroom.ai.impl.tools.indexing.FieldPlan;
+import stroom.ai.impl.tools.indexing.IndexTemplates;
 import stroom.ai.impl.tools.indexing.IndexingHelpers;
 import stroom.ai.impl.tools.indexing.IndexingHelpers.TemplateTarget;
 import stroom.ai.impl.tools.indexing.PlannedField;
@@ -260,7 +263,8 @@ class TestIndexTemplateTools {
         assertThat(user.chat().getFirst()).startsWith("table: ### Commit the index template\n\nFor the cluster admin "
                                                       + "to run in Dev Tools on cluster ES_DEV, then answer below:\n\n"
                                                       + "```\nPUT _index_template/ecs-acme-v2\n{")
-                .endsWith("\n```");
+                .endsWith("\n```\n\nTemplates of your own may be committed instead: the one applying to the index "
+                          + "is checked against these fields.");
         assertThat(user.chat().getLast()).startsWith("form: " + COMMIT_QUESTION)
                 .contains("Either of the first two answers approves the template shown above.");
         assertThat(String.valueOf(user.schemas().getFirst())).contains(TemplateReviews.COMMITTED,
@@ -1399,6 +1403,156 @@ class TestIndexTemplateTools {
 
         assertThat(String.valueOf(agreed.get("on_cluster"))).startsWith("not known:");
         assertThat(checkAgainQuestions(user)).isEmpty();
+    }
+
+    @Test
+    void testOnCommittedCheckItTheUsersOwnTemplatesApplyingByPatternAreCheckedWithTheirComponentsAndKept() {
+        // The cluster admin commits templates of their own rather than the agreed one: an index template of another
+        // name whose pattern covers the index, its mappings in a component template.
+        final Map<String, Object> given = args("plan", fittingPlan().toJson(), "example_template", EXAMPLE,
+                "component_templates", COMPONENTS);
+        final Map<String, Object> shown = propose(given);
+        final BuildToolCalls.FormUser user = BuildToolCalls.user(Map.of("value", true))
+                .committing(TemplateReviews.COMMITTED).showingTables();
+
+        final Map<String, Object> agreed = propose(with(given, "reviewed", shown.get("review_id")),
+                committingTheirOwn(user, String.valueOf(shown.get("dev_tools")), "keyword"));
+
+        assertThat(String.valueOf(agreed.get("on_cluster"))).isEqualTo(
+                "'acme-hot' is committed to cluster ES_DEV and applies to 'ecs-acme-v2' in place of the agreed "
+                + "'ecs-acme-v2' (read through Elastic Index 'ecs-acme-v2'): it maps the plan's fields as agreed");
+        assertThat(agreed).containsEntry("committed_template", "acme-hot").doesNotContainKey("user_actions");
+        assertThat(String.valueOf(agreed.get("hint"))).contains("create_processor_filter next");
+        // Kept with the agreed template, so the approval says it and offers nothing more to commit.
+        assertThat(KeptMapping.readAgreedTemplate(description()).orElseThrow())
+                .containsEntry(TemplateReviews.COMMITTED_AS, "acme-hot");
+        assertThat(commitQuestions(user)).hasSize(1);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testOnCommittedCheckItTheUsersOwnTemplateMappingAFieldOtherwiseIsShownAboveTheSameQuestionAskedAgain() {
+        final Map<String, Object> given = args("plan", fittingPlan().toJson(), "example_template", EXAMPLE,
+                "component_templates", COMPONENTS);
+        final Map<String, Object> shown = propose(given);
+        final BuildToolCalls.FormUser user = BuildToolCalls.user(Map.of("value", true))
+                .committing(TemplateReviews.COMMITTED).showingTables();
+
+        final Map<String, Object> agreed = propose(with(given, "reviewed", shown.get("review_id")),
+                committingTheirOwn(user, String.valueOf(shown.get("dev_tools")), "long"));
+
+        assertThat(agreed).containsEntry("committed", "the user's own template applies, but doesn't fit the plan "
+                                                      + "(template_fit)");
+        assertThat((List<String>) ((Map<String, Object>) agreed.get(TemplateReviews.TEMPLATE_FIT)).get("refused"))
+                .containsExactly("user.name: their template maps it as long, the plan as keyword");
+        assertThat(String.valueOf(agreed.get("hint"))).contains("hold indexing until the cluster admin changes it")
+                .contains("Don't create_processor_filter before it is on the cluster");
+        // What doesn't fit is shown above the request each time it is asked again, each ask its own question, until
+        // the asks run out.
+        final List<String> askedAgain = commitQuestions(user).stream()
+                .filter(question -> question.startsWith("Has the cluster admin changed their templates"))
+                .toList();
+        assertThat(askedAgain).hasSize(TemplateReviews.MAX_COMMIT_ASKS - 1).doesNotHaveDuplicates();
+        assertThat(askedAgain.getFirst()).endsWith("(2 of " + TemplateReviews.MAX_COMMIT_ASKS + ")");
+        assertThat(user.chat()).anyMatch(shownText -> shownText.contains(
+                "### Index template 'acme-hot' doesn't fit the plan\n\n'acme-hot' applies to 'ecs-acme-v2' in "
+                + "place of the agreed 'ecs-acme-v2', and maps these fields otherwise:\n\n- **user.name:** their "
+                + "template maps it as long, the plan as keyword\n"));
+        assertThat(KeptMapping.readAgreedTemplate(description()).orElseThrow())
+                .doesNotContainKey(TemplateReviews.COMMITTED_AS);
+    }
+
+    @Test
+    void testTheUsersOwnTemplateFixedWhileAskedAgainIsCheckedAgainAndKept() {
+        final Map<String, Object> given = args("plan", fittingPlan().toJson(), "example_template", EXAMPLE,
+                "component_templates", COMPONENTS);
+        final Map<String, Object> shown = propose(given);
+        final BuildToolCalls.FormUser user = BuildToolCalls.user(Map.of("value", true))
+                .committing(TemplateReviews.COMMITTED).showingTables();
+
+        final Map<String, Object> agreed = propose(with(given, "reviewed", shown.get("review_id")),
+                committingTheirOwn(user, String.valueOf(shown.get("dev_tools")), "long", "keyword"));
+
+        assertThat(agreed).containsEntry("committed_template", "acme-hot");
+        assertThat(commitQuestions(user)).filteredOn(question -> question.contains("(2 of ")).hasSize(1);
+        assertThat(commitQuestions(user)).noneMatch(question -> question.contains("(3 of "));
+        assertThat(KeptMapping.readAgreedTemplate(description()).orElseThrow())
+                .containsEntry(TemplateReviews.COMMITTED_AS, "acme-hot");
+    }
+
+    // A user answering the forms whose cluster admin, each time the question whether the template is committed is
+    // up, commits templates of their own in the agreed one's place (user.name typed as given, the last type for the
+    // rest of the asks).
+    private UserQuestions committingTheirOwn(final BuildToolCalls.FormUser user,
+                                             final String agreedDevTools,
+                                             final String... userNameTypes) {
+        return new UserQuestions() {
+            private int commits;
+
+            @Override
+            public boolean canAsk() {
+                return user.canAsk();
+            }
+
+            @Override
+            public ElicitResult ask(final String toolName,
+                                    final String callId,
+                                    final String intro,
+                                    final Map<String, Object> form) {
+                if (String.valueOf(form).contains(TemplateReviews.COMMITTED)) {
+                    theirOwnCommitted(agreedDevTools, userNameTypes[Math.min(commits++, userNameTypes.length - 1)]);
+                }
+                return user.ask(toolName, callId, intro, form);
+            }
+
+            @Override
+            public boolean canShow() {
+                return user.canShow();
+            }
+
+            @Override
+            public boolean show(final String toolName, final String callId, final String key, final String markdown) {
+                return user.show(toolName, callId, key, markdown);
+            }
+        };
+    }
+
+    // The user's own templates on the cluster: 'acme-hot' (a pattern covering the index, a higher priority)
+    // composed of the agreed template's components and 'acme-fields', which holds the agreed template's mappings,
+    // user.name typed as given.
+    @SuppressWarnings("unchecked")
+    private void theirOwnCommitted(final String agreedDevTools, final String userNameType) {
+        final IndexTemplates.NamedTemplate agreed = IndexTemplates.parseTemplate(agreedDevTools);
+        final Map<String, Object> mappings = (Map<String, Object>) ToolJson.loads(ToolJson.dumps(JsonValues.mapAt(
+                JsonValues.mapAt(agreed.body(), "template"), "mappings")));
+        JsonValues.mapAt(JsonValues.mapAt(JsonValues.mapAt(mappings, "properties"), "user"), "properties")
+                .put("name", Map.of("type", userNameType));
+        final List<String> composedOf = new ArrayList<>(JsonValues.strings(agreed.body().get("composed_of")));
+        final Map<String, Map<String, Object>> agreedComponents = IndexTemplates.parseComponentTemplates(COMPONENTS);
+        final List<ComponentTemplate> components = new ArrayList<>();
+        composedOf.forEach(name -> components.add(new ComponentTemplate(name, ElasticIndexTemplates.Status.OK,
+                ToolJson.dumps(agreedComponents.get(name)), null)));
+        components.add(new ComponentTemplate("acme-fields", ElasticIndexTemplates.Status.OK,
+                ToolJson.dumps(Map.of("template", Map.of("mappings", mappings))), null));
+        composedOf.add("acme-fields");
+        final Map<String, Object> theirs = new LinkedHashMap<>();
+        theirs.put("index_patterns", List.of("ecs-acme-*"));
+        theirs.put("priority", 500);
+        theirs.put("composed_of", composedOf);
+        theirs.put("template", Map.of("settings", Map.of("index", Map.of("lifecycle", Map.of("name", "hot-30d")))));
+        world.elasticIndexDoc("ecs-acme-v2", "acme-hot", ToolJson.dumps(theirs));
+        world.clusterComponentsRead.put("ix-ecs-acme-v2", components);
+    }
+
+    // The questions whether the agreed template is committed, in order.
+    private static List<String> commitQuestions(final BuildToolCalls.FormUser user) {
+        final List<String> questions = new ArrayList<>();
+        for (int i = 0; i < user.shown().size(); i++) {
+            if (String.valueOf(user.schemas().get(i)).contains(TemplateReviews.COMMITTED)) {
+                questions.add(user.shown().get(i));
+            }
+        }
+        return questions;
     }
 
     // The questions whether to read the cluster again, in order.

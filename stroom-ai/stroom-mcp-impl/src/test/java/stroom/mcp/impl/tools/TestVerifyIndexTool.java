@@ -38,8 +38,10 @@ import stroom.dashboard.shared.TableComponentSettings;
 import stroom.docref.DocRef;
 import stroom.query.api.Column;
 import stroom.query.api.Sort.SortDirection;
+import stroom.query.api.datasource.FieldType;
 import stroom.query.api.datasource.QueryField;
 import stroom.search.elastic.shared.ElasticIndexDoc;
+import stroom.search.elastic.shared.ElasticIndexField;
 import stroom.util.shared.ResultPage;
 
 import org.junit.jupiter.api.Test;
@@ -245,6 +247,44 @@ class TestVerifyIndexTool {
                         ElasticIndexTemplates.Status.FORBIDDEN, null, "no privilege"))));
         assertThat(VerifyIndexTool.clusterMapping(reader, INDEX)).isNull();
         assertThat(VerifyIndexTool.clusterMapping(null, INDEX)).isNull();
+    }
+
+    @Test
+    void aFieldTheIndexMapsAsATypeOfAnotherFamilyThanThePlanFailsVerification() {
+        final Map<String, Object> agreed = new LinkedHashMap<>(Map.of("dev_tools", """
+                PUT _index_template/acme
+                {"index_patterns": ["ecs-acme-v1*"], "template": {"mappings": {"properties": {
+                 "user": {"properties": {"name": {"type": "keyword"}}}, "event": {"properties": {
+                 "duration": {"type": "long"}, "code": {"type": "keyword"}}}, "message": {"type": "text"}}}}}"""));
+        // As the index maps them, read with the doc: by the template applying, or the cluster's dynamic rules.
+        final ElasticIndexDoc doc = ElasticIndexDoc.builder().uuid("e").name("acme").indexName("ecs-acme-v1")
+                .fields(List.of(
+                        ElasticIndexField.builder().fldName("user.name").fldType(FieldType.TEXT).nativeType("text")
+                                .build(),
+                        ElasticIndexField.builder().fldName("event.duration").fldType(FieldType.INTEGER)
+                                .nativeType("integer").build(),
+                        ElasticIndexField.builder().fldName("event.code").fldType(FieldType.KEYWORD)
+                                .nativeType("keyword").build()))
+                .build();
+
+        final Map<String, Object> check = VerifyIndexTool.mistypedCheck(agreed, doc).orElseThrow();
+
+        assertThat(check).containsEntry("pass", false)
+                .containsEntry("mistyped", List.of("user.name: mapped text in the index, the plan maps keyword"))
+                .containsEntry("noted", List.of("event.duration: mapped integer where the plan maps long (both whole "
+                                                + "number types: searched the same way)"));
+        assertThat(String.valueOf(check.get("next"))).contains("has the index dropped and reindexed");
+
+        // All as planned: no check said, unless the user's own template was committed in the agreed one's place.
+        final ElasticIndexDoc right = doc.copy().fields(List.of(ElasticIndexField.builder().fldName("user.name")
+                .fldType(FieldType.KEYWORD).nativeType("keyword").build())).build();
+        assertThat(VerifyIndexTool.mistypedCheck(agreed, right)).isEmpty();
+        agreed.put(TemplateReviews.COMMITTED_AS, "acme-hot");
+        assertThat(VerifyIndexTool.mistypedCheck(agreed, right).orElseThrow()).containsEntry("pass", true)
+                .doesNotContainKey("mistyped");
+        // Nothing to compare: no agreed template, or no types read.
+        assertThat(VerifyIndexTool.mistypedCheck(Map.of(), doc)).isEmpty();
+        assertThat(VerifyIndexTool.mistypedCheck(agreed, doc.copy().fields(List.of()).build())).isEmpty();
     }
 
     @Test

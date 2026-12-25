@@ -16,6 +16,7 @@
 
 package stroom.mcp.impl.tools;
 
+import stroom.ai.api.ElasticIndexTemplates;
 import stroom.ai.impl.tools.JsonValues;
 import stroom.ai.impl.tools.ToolCall;
 import stroom.ai.impl.tools.ToolCallContext;
@@ -74,8 +75,12 @@ class TemplateReviews {
     // The agreed template's component templates, as Dev Tools requests, kept with it.
     static final String COMPONENT_REQUESTS = "component_requests";
     // The keys of a template tool's result said first, in this order: whether the template is on the cluster.
+    /// The agreed template's key for the name of the user's own template committed in its place, checked to fit.
+    static final String COMMITTED_AS = "committed_as";
+    /// The result's key for how the user's own template, applying in the agreed one's place, maps the plan's fields.
+    static final String TEMPLATE_FIT = "template_fit";
     private static final List<String> CLUSTER_STATUS_FIRST = List.of("on_cluster", "committed", "committed_template",
-            "agreed", "cluster");
+            TEMPLATE_FIT, "agreed", "cluster");
 
     private final Consent consent;
     private final IndexingMemory memory;
@@ -191,7 +196,7 @@ class TemplateReviews {
         // The request and its form in one: approving it says whether it is committed yet, so no template review of
         // its own comes first.
         final Optional<String> answer = askCommit(call, context, action, name, devTools, destination.get("cluster"),
-                true);
+                true, null, 1);
         if (answer.isEmpty()) {
             // The form couldn't be shown: the template confirmed on its own, as where no commit form can be.
             consent.requireShown(call, context.formTitled("Index template"), shown(name, devTools, notes),
@@ -608,7 +613,7 @@ class TemplateReviews {
         // Asked with the request right above it, unless asked as the template was agreed in this call.
         final Optional<String> answer = answered.isPresent()
                 ? answered
-                : askCommit(call, context, action, name, devTools, cluster, false);
+                : askCommit(call, context, action, name, devTools, cluster, false, null, 1);
         if (answer.isEmpty()) {
             // No form: the request for the cluster admin to copy comes with the result, never a button.
             withCommitAction(result, new DocRef(PipelineDoc.TYPE, pipelineUuid), name, destination);
@@ -634,20 +639,49 @@ class TemplateReviews {
                                  + "answered");
             return result;
         }
-        // Checked here, as the user asked: the cluster read again, and while it doesn't show the template, the user
-        // asked again in the same call whether to check again (the admin may not have finished), up to the most asks.
+        // Checked here, as the user asked: the cluster read again. The agreed template by its name first; else the
+        // template applying in its place, the user's own committed by hand, checked against the plan (with its
+        // component templates); one that doesn't fit is shown above the same question, asked again. While the
+        // cluster shows neither, the user is asked again in the same call whether to check again (the admin may not
+        // have finished), up to the most asks.
         ClusterTemplates.OnCluster now = clusterTemplates.read(destination);
-        for (int asks = 1; notThereYet(now, name) && asks < MAX_COMMIT_ASKS; asks++) {
-            final Optional<String> again = askCheckAgain(call, context, action, onClusterSaid(now, name, cluster,
-                    index), asks + 1);
+        for (int asks = 1; asks <= MAX_COMMIT_ASKS && !committed(now, name); asks++) {
+            final Optional<TemplateFit.Fit> fit = fitInstead(now, name, pipelineUuid);
+            if (fit.isPresent() && fit.get().fits()) {
+                result.remove(UserActionEntries.USER_ACTIONS);
+                recordCommittedAs(pipelineUuid, now.applies());
+                return committedInstead(result, name, cluster, index, now, fit.get());
+            }
+            if (asks == MAX_COMMIT_ASKS) {
+                break;
+            }
+            final Optional<String> again;
+            if (fit.isPresent()) {
+                again = askCommit(call, context, action, name, devTools, cluster, false,
+                        misfitBlock(fit.get(), now.applies(), name, index), asks + 1);
+            } else if (notThereYet(now, name)) {
+                again = askCheckAgain(call, context, action, onClusterSaid(now, name, cluster, index), asks + 1);
+            } else {
+                break;
+            }
             if (again.isEmpty()) {
                 break;
             }
             if (NOT_YET.equals(again.get())) {
                 result.put("on_cluster", onClusterSaid(now, name, cluster, index));
+                fit.ifPresent(misfit -> result.put(TEMPLATE_FIT, fitSaid(misfit)));
                 result.put("committed", "not yet, as the user said");
                 result.put("hint", agreed + "The user said it isn't committed yet: wait for them to say it is, then "
                                    + check + "." + notBefore);
+                return result;
+            }
+            // What to change is typed only where the question whether it is committed was asked again.
+            if (fit.isPresent() && isChanges(again.get())) {
+                result.put("committed", "not yet: the user asked for changes");
+                result.putAll(changesAsked(action, again.get()));
+                result.remove("status");
+                result.put("agreed", "the template before the changes; the changed one is agreed once its form "
+                                     + "is answered");
                 return result;
             }
             now = clusterTemplates.read(destination);
@@ -655,6 +689,20 @@ class TemplateReviews {
         if (committed(now, name)) {
             result.remove(UserActionEntries.USER_ACTIONS);
             return committed(result, name, cluster, index, now);
+        }
+        final Optional<TemplateFit.Fit> misfit = fitInstead(now, name, pipelineUuid);
+        if (misfit.isPresent()) {
+            result.put("on_cluster", "'" + now.applies() + "' applies to '" + index + "' on cluster " + cluster
+                                     + " in place of the agreed '" + name + "', and maps fields of the plan "
+                                     + "otherwise (template_fit)");
+            result.put(TEMPLATE_FIT, fitSaid(misfit.get()));
+            result.put("committed", "the user's own template applies, but doesn't fit the plan (template_fit)");
+            result.put("hint", agreed + "The index template applying to the index, '" + now.applies() + "', maps "
+                               + "fields of the plan otherwise (template_fit.refused): tell the user, and hold "
+                               + "indexing until the cluster admin changes it or its component templates to map them "
+                               + "as the plan does, or commits the agreed template over it; then " + check + "."
+                               + notBefore);
+            return result;
         }
         result.put("on_cluster", onClusterSaid(now, name, cluster, index));
         result.put("committed", "the user said it is, but the cluster doesn't show it (on_cluster)");
@@ -669,6 +717,169 @@ class TemplateReviews {
     private static boolean notThereYet(final ClusterTemplates.OnCluster onCluster, final String name) {
         return onCluster.state() == ClusterTemplates.State.NONE
                || (onCluster.state() == ClusterTemplates.State.APPLIES && !onCluster.matches(name));
+    }
+
+    // How the template applying to the index in the agreed one's place (the user's own, committed by hand) maps the
+    // agreed template's fields; empty where none applies in its place, either can't be read, or it maps none of
+    // them explicitly (a catch-all template, more likely one the user never meant for the index than their own).
+    private Optional<TemplateFit.Fit> fitInstead(final ClusterTemplates.OnCluster onCluster,
+                                                 final String name,
+                                                 final String pipelineUuid) {
+        if (onCluster.state() != ClusterTemplates.State.APPLIES || name.equals(onCluster.applies())
+            || NullSafe.isBlankString(onCluster.body())) {
+            return Optional.empty();
+        }
+        final Map<String, Object> agreed = KeptMapping.readAgreedTemplate(pipelineDocs.read(pipelineUuid)
+                .getDescription()).orElse(Map.of());
+        final Optional<TemplateMappings.Mapping> planned = agreedFields(agreed);
+        final Optional<TemplateMappings.Mapping> theirs = appliedFields(onCluster);
+        if (planned.isEmpty() || theirs.isEmpty()) {
+            return Optional.empty();
+        }
+        final List<String> unread = new ArrayList<>();
+        onCluster.components().stream()
+                .filter(component -> component.status() != ElasticIndexTemplates.Status.OK
+                                     || component.body() == null)
+                .forEach(component -> unread.add(component.name() + " (" + NullSafe.nonBlankStringElse(
+                        component.message(), component.status().name()) + ")"));
+        final TemplateFit.Fit fit = TemplateFit.compare(planned.get(), theirs.get(), unread);
+        final boolean mapsAny = planned.get().fields().keySet().stream().anyMatch(theirs.get().fields()::containsKey);
+        return mapsAny
+                ? Optional.of(fit)
+                : Optional.empty();
+    }
+
+    /// The agreed template's mapping, composed with the component templates kept with it (one not kept, such as
+    /// ecs@mappings, maps nothing explicitly).
+    ///
+    /// @param agreed The agreed template, as kept with the indexing pipeline; empty for none.
+    /// @return Its mapping; empty for none, the user's own template, or one that won't parse.
+    static Optional<TemplateMappings.Mapping> agreedFields(final Map<String, Object> agreed) {
+        if (agreed.isEmpty() || JsonValues.truthy(agreed.get("by_user"))) {
+            return Optional.empty();
+        }
+        try {
+            final NamedTemplate parsed = IndexTemplates.parseTemplate(String.valueOf(agreed.get("dev_tools")));
+            final Map<String, Map<String, Object>> components = IndexTemplates.parseComponentTemplates(
+                    JsonValues.strings(agreed.get(COMPONENT_REQUESTS)));
+            return Optional.ofNullable(parsed).map(template -> composedMapping(template.body(), components));
+        } catch (final IllegalArgumentException e) {
+            return Optional.empty();
+        }
+    }
+
+    // The applying template's mapping, composed with the component templates read.
+    private static Optional<TemplateMappings.Mapping> appliedFields(final ClusterTemplates.OnCluster onCluster) {
+        try {
+            final Map<String, Object> body = JsonValues.map(ToolJson.loads(onCluster.body()));
+            if (body == null) {
+                return Optional.empty();
+            }
+            final Map<String, Map<String, Object>> components = new LinkedHashMap<>();
+            for (final ElasticIndexTemplates.ComponentTemplate component : onCluster.components()) {
+                if (component.status() == ElasticIndexTemplates.Status.OK && component.body() != null
+                    && JsonValues.map(ToolJson.loads(component.body())) instanceof final Map<String, Object> read) {
+                    components.put(component.name(), read);
+                }
+            }
+            return Optional.of(composedMapping(body, components));
+        } catch (final RuntimeException e) {
+            return Optional.empty();
+        }
+    }
+
+    // A template's mapping composed with the components given (those not given left out).
+    private static TemplateMappings.Mapping composedMapping(final Map<String, Object> body,
+                                                            final Map<String, Map<String, Object>> components) {
+        final Map<String, Object> put = body.get("index_template") instanceof final Map<?, ?> inner
+                ? JsonValues.map(inner)
+                : body;
+        final TemplateMappings.Composed composed = TemplateMappings.compose(put, components);
+        return TemplateMappings.readMapping(JsonValues.mapAt(JsonValues.mapAt(composed.body(), "template"),
+                "mappings"));
+    }
+
+    // Keeps with the agreed template the name of the user's own committed in its place, checked to fit: indexing
+    // goes on with it, and nothing offers the agreed one to commit as well (it would clash with theirs).
+    private void recordCommittedAs(final String pipelineUuid, final String theirs) {
+        final PipelineDoc doc = pipelineDocs.read(pipelineUuid);
+        final Map<String, Object> agreed = new LinkedHashMap<>(KeptMapping.readAgreedTemplate(doc.getDescription())
+                .orElse(Map.of()));
+        if (agreed.isEmpty()) {
+            return;
+        }
+        agreed.put(COMMITTED_AS, theirs);
+        pipelineDocs.write(doc.copy().description(KeptMapping.withAgreedTemplate(doc.getDescription(), agreed))
+                .build());
+    }
+
+    // The result once the user's own template, applying in the agreed one's place, is checked to fit: indexing next.
+    @SuppressWarnings("checkstyle:ParameterNumber")
+    private static Map<String, Object> committedInstead(final Map<String, Object> result,
+                                                        final String name,
+                                                        final Object cluster,
+                                                        final Object index,
+                                                        final ClusterTemplates.OnCluster onCluster,
+                                                        final TemplateFit.Fit fit) {
+        result.put("on_cluster", "'" + onCluster.applies() + "' is committed to cluster " + cluster + " and applies "
+                                 + "to '" + index + "' in place of the agreed '" + name + "' (read through Elastic "
+                                 + "Index '" + onCluster.readThrough() + "'): it maps the plan's fields as agreed");
+        result.put("committed_template", onCluster.applies());
+        result.put(TEMPLATE_FIT, fitSaid(fit));
+        result.put("hint", "The user's own index template '" + onCluster.applies() + "' applies to the index and "
+                           + "maps the plan's fields as agreed (template_fit): create_processor_filter next; its "
+                           + "approval starts indexing. Tell the user template_fit's notes"
+                           + (fit.dynamic().isEmpty() && fit.unchecked().isEmpty()
+                ? "."
+                : ": verify_index checks the fields it leaves to the cluster once the sample is indexed."));
+        return result;
+    }
+
+    /// How a template applying in the agreed one's place maps the plan's fields, as a result says it.
+    ///
+    /// @param fit The comparison.
+    /// @return `refused`, `noted`, `mapped_dynamically`, `not_checked` and `components_not_read`, each where any.
+    static Map<String, Object> fitSaid(final TemplateFit.Fit fit) {
+        final Map<String, Object> out = new LinkedHashMap<>();
+        putIfAny(out, "refused", fit.refused());
+        putIfAny(out, "noted", fit.noted());
+        if (!fit.dynamic().isEmpty()) {
+            out.put("mapped_dynamically", "not mapped by their template, so by the cluster's dynamic rules as "
+                                          + "documents bring them; verify_index checks them once the sample is "
+                                          + "indexed: " + String.join(", ", fit.dynamic()));
+        }
+        if (!fit.unchecked().isEmpty()) {
+            out.put("not_checked", "not mapped by the templates read, and a component template couldn't be read; "
+                                   + "verify_index checks them once the sample is indexed: "
+                                   + String.join(", ", fit.unchecked()));
+        }
+        putIfAny(out, "components_not_read", fit.unread());
+        return out;
+    }
+
+    private static void putIfAny(final Map<String, Object> out, final String key, final List<String> values) {
+        if (!values.isEmpty()) {
+            out.put(key, values);
+        }
+    }
+
+    /// What doesn't fit, shown above the request where the user's own template applies in the agreed one's place.
+    ///
+    /// @param fit    The comparison.
+    /// @param theirs The template applying.
+    /// @param name   The agreed template's name.
+    /// @param index  The index.
+    /// @return Markdown: a heading, the fields and why, and what the cluster admin can do.
+    static String misfitBlock(final TemplateFit.Fit fit, final String theirs, final String name, final Object index) {
+        final StringBuilder out = new StringBuilder("### Index template '").append(theirs)
+                .append("' doesn't fit the plan\n\n'").append(theirs).append("' applies to '").append(index)
+                .append("' in place of the agreed '").append(name).append("', and maps these fields otherwise:\n\n");
+        fit.refused().forEach(line -> out.append("- ").append(line).append('\n'));
+        out.append("\nThe cluster admin changes '").append(theirs).append("' or its component templates to map "
+                                                                       + "them as the plan does, or commits the "
+                                                                       + "agreed template below over it; then answer "
+                                                                       + "below.");
+        return out.toString();
     }
 
     // Whether the template is the one applying to the index on the cluster.
@@ -709,6 +920,8 @@ class TemplateReviews {
     // AI's chat in this call; over /mcp the call stops once to show it), so it can be committed before the user
     // answers. The answer: COMMITTED, APPROVE_NOT_YET (agreeing) or NOT_YET, else what to change as typed (CHANGE_IT
     // where nothing was); empty where no form can be shown (the agent then asks in the chat).
+    // Asked again (ask past 1) where the template applying in the agreed one's place doesn't fit: what doesn't is
+    // shown above the request (above), and the question has the count in it, each ask its own question.
     @SuppressWarnings("checkstyle:ParameterNumber")
     private Optional<String> askCommit(final ToolCall call,
                                        final ToolCallContext context,
@@ -716,16 +929,24 @@ class TemplateReviews {
                                        final String name,
                                        final String devTools,
                                        final Object cluster,
-                                       final boolean agreeing) {
-        final String question = "Has the cluster admin committed index template '" + name + "' to cluster "
-                                + cluster + "?" + (agreeing
-                ? " Either of the first two answers approves the template shown above."
-                : "");
+                                       final boolean agreeing,
+                                       final String above,
+                                       final int ask) {
+        final String question = ask > 1
+                ? "Has the cluster admin changed their templates, or committed index template '" + name
+                  + "' over them, on cluster " + cluster + "? (" + ask + " of " + MAX_COMMIT_ASKS + ")"
+                : "Has the cluster admin committed index template '" + name + "' to cluster " + cluster + "?"
+                  + (agreeing
+                        ? " Either of the first two answers approves the template shown above."
+                        : "");
         if (NullSafe.isBlankString(devTools) || consent.takesChatAnswer(context, action, question)) {
             return Optional.empty();
         }
         final ToolCallContext titled = context.formTitled("Commit the index template");
-        ShownAgain.showFirst(call, titled, consent, null, null, null, commitBlock(devTools, cluster),
+        final String detail = above == null
+                ? commitBlock(devTools, cluster)
+                : above + "\n\n" + commitBlock(devTools, cluster);
+        ShownAgain.showFirst(call, titled, consent, null, null, null, detail,
                         context.startedMs(), "a short form asks the user whether it is committed")
                 .ifPresent(showing -> {
                     throw ShownAgain.stop(context, showing);
@@ -752,7 +973,8 @@ class TemplateReviews {
     /// @return The request, as Markdown.
     static String commitBlock(final String devTools, final Object cluster) {
         return "### Commit the index template\n\nFor the cluster admin to run in Dev Tools on cluster " + cluster
-               + ", then answer below:\n\n```\n" + devTools.strip() + "\n```";
+               + ", then answer below:\n\n```\n" + devTools.strip() + "\n```\n\nTemplates of your own may be "
+               + "committed instead: the one applying to the index is checked against these fields.";
     }
 
     // Whether to read the cluster again, asked where it didn't show the template the user said is committed; empty

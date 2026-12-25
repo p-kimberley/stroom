@@ -26,6 +26,7 @@ import stroom.pipeline.shared.PipelineDoc;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -74,5 +75,39 @@ class TestProcessingApprovals {
         // Kept: the approval that follows, and later calls, aren't stopped again.
         assertThat(w.approvals.committed(call, context, said.pipeline(), destination, ToolName.REPROCESS_STREAMS.id(),
                 false).text()).contains("the user's own");
+    }
+
+    @Test
+    void anIndexTemplateOfTheUsersOwnCommittedInTheAgreedOnesPlaceIsSaidAndTheAgreedOneNotOfferedToCommit() {
+        final ProcessingWorld w = new ProcessingWorld();
+        final Map<String, Object> agreed = new LinkedHashMap<>();
+        agreed.put("name", "ecs-acme-v1");
+        agreed.put("index", "ecs-acme-v1");
+        agreed.put("cluster", "ES_PROD");
+        agreed.put("component_templates", List.of());
+        agreed.put("agreed", "2026-12-26T00:00:00Z");
+        agreed.put("dev_tools", "PUT _index_template/ecs-acme-v1\n{\"index_patterns\": [\"ecs-acme-v1*\"]}");
+        IndexTemplateAgreements.putDigests(Map.of(), agreed, XsltCode.digest());
+        final Map<String, Object> destination = new LinkedHashMap<>();
+        destination.put("index name", "ecs-acme-v1");
+        destination.put("cluster", "ES_PROD");
+        final ToolCall call = BuildToolCalls.call(ToolName.CREATE_PROCESSOR_FILTER.id(), "{}");
+        final PipelineDoc onlyAgreed = w.pipeline(ProcessingWorld.P1, true, KeptMapping.withAgreedTemplate(
+                "Indexes Acme.", agreed));
+        w.elastic("p1");
+        // The agreed template: its request is offered for the cluster admin to commit.
+        assertThat(ProcessingApprovals.beforeActions(null, onlyAgreed, destination, null, Map.of())).hasSize(1);
+
+        agreed.put(TemplateReviews.COMMITTED_AS, "acme-hot");
+        final PipelineDoc doc = w.pipeline(ProcessingWorld.P1, true, KeptMapping.withAgreedTemplate("Indexes Acme.",
+                agreed));
+
+        assertThat(w.approvals.committed(call, ProcessingWorld.context(), doc, destination,
+                ToolName.CREATE_PROCESSOR_FILTER.id(), false).text())
+                .isEqualTo("the user's own index template 'acme-hot' for Elasticsearch index 'ecs-acme-v1' is "
+                           + "committed to cluster ES_PROD in place of the agreed 'ecs-acme-v1', checked to map the "
+                           + "plan's fields as agreed");
+        // Committed, it would clash with theirs.
+        assertThat(ProcessingApprovals.beforeActions(null, doc, destination, null, Map.of())).isEmpty();
     }
 }

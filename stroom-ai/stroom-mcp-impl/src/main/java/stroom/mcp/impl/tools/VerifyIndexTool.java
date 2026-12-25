@@ -74,6 +74,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -570,6 +571,9 @@ class VerifyIndexTool extends AbstractBuiltInTool {
             }
             if (index.elastic() != null) {
                 dropped(found, source, streamIds, keptPlan.orElse(null));
+                if (NullSafe.isNonBlankString(pipelineUuid)) {
+                    mistyped(found, pipelineUuid, index.elastic());
+                }
             }
             return found;
         });
@@ -942,6 +946,89 @@ class VerifyIndexTool extends AbstractBuiltInTool {
                         heldUnindexed(ignoredFields, source, streamIds), appliedMapping(source, pipelineUuid)));
         ((List<Map<String, Object>>) found.get("checks")).add(check);
         found.put("passed", false);
+    }
+
+    // Each field the agreed index template maps explicitly is mapped in the index as the plan types it, or as a type
+    // of its family (noted): read from the index's mapping as it is, as the template applying may be the user's own,
+    // committed by hand, which leaves fields to the cluster's dynamic rules (Elasticsearch can't say how before a
+    // document brings them). Said where a field is mapped otherwise, or where the user's own template was committed
+    // in the agreed one's place.
+    @SuppressWarnings("unchecked")
+    private void mistyped(final Map<String, Object> found, final String pipelineUuid, final ElasticIndexDoc doc) {
+        final Map<String, Object> agreed;
+        try {
+            agreed = documentAccess.read(new DocRef(PipelineDoc.TYPE, pipelineUuid), PipelineDoc.class)
+                    .flatMap(pipeline -> KeptMapping.readAgreedTemplate(pipeline.getDescription()))
+                    .orElse(Map.of());
+        } catch (final ToolTimeoutException e) {
+            throw e;
+        } catch (final RuntimeException e) {
+            return;
+        }
+        mistypedCheck(agreed, doc).ifPresent(check -> {
+            if (Boolean.FALSE.equals(check.get("pass"))) {
+                found.put("passed", false);
+            }
+            ((List<Map<String, Object>>) found.get("checks")).add(check);
+        });
+    }
+
+    /// The check that each field the agreed index template maps explicitly is mapped in the index as the plan types
+    /// it, or as a type of its family (noted).
+    ///
+    /// @param agreed The agreed template, as kept with the indexing pipeline; empty for none.
+    /// @param doc    The Elastic Index doc, its fields read from the index's mapping as it is.
+    /// @return The check, where a field is mapped otherwise or the user's own template was committed in the agreed
+    /// one's place; else empty (also where either can't be read).
+    static Optional<Map<String, Object>> mistypedCheck(final Map<String, Object> agreed, final ElasticIndexDoc doc) {
+        final Optional<TemplateMappings.Mapping> planned = TemplateReviews.agreedFields(agreed);
+        final Map<String, String> mapped = new LinkedHashMap<>();
+        NullSafe.list(doc.getFields()).stream()
+                .filter(field -> field.getFldName() != null && NullSafe.isNonBlankString(field.getNativeType()))
+                .forEach(field -> mapped.put(field.getFldName(), field.getNativeType().toLowerCase(Locale.ROOT)));
+        if (planned.isEmpty() || mapped.isEmpty()) {
+            return Optional.empty();
+        }
+        final List<String> wrong = new ArrayList<>();
+        final List<String> noted = new ArrayList<>();
+        planned.get().fields().forEach((field, spec) -> {
+            final String type = TemplateFit.typeOf(spec);
+            final String actual = mapped.get(field);
+            if (TemplateFit.isContainer(type) || actual == null) {
+                return;
+            }
+            switch (TemplateFit.kin(type, actual)) {
+                case FAMILY -> noted.add(TemplateFit.familyNote(field, type, actual));
+                case OTHER -> wrong.add(field + ": mapped " + actual + " in the index, the plan maps " + type);
+                default -> {
+                    // As planned.
+                }
+            }
+        });
+        final Object theirs = agreed.get(TemplateReviews.COMMITTED_AS);
+        if (wrong.isEmpty() && theirs == null) {
+            return Optional.empty();
+        }
+        final Map<String, Object> check = new LinkedHashMap<>();
+        check.put("check", "each field the agreed index template maps is mapped in the index as the plan types it");
+        if (!wrong.isEmpty()) {
+            check.put("mistyped", wrong);
+        }
+        if (!noted.isEmpty()) {
+            check.put("noted", noted);
+        }
+        check.put("pass", wrong.isEmpty());
+        if (!wrong.isEmpty()) {
+            check.put("next", "The index template applying to '" + doc.getIndexName() + "'"
+                              + (theirs == null
+                    ? ""
+                    : " (the user's own, '" + theirs + "')")
+                              + " left these fields mapped otherwise than the plan types them, by its own mapping or "
+                              + "the cluster's dynamic rules: the cluster admin maps them in the template as the plan "
+                              + "does, then has the index dropped and reindexed (an index's field types can't change "
+                              + "once made).");
+        }
+        return Optional.of(check);
     }
 
     /// What the agent tells the user of the fields the pipeline writes for these Events that an Elasticsearch index

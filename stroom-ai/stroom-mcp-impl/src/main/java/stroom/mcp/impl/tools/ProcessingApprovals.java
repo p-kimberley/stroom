@@ -152,6 +152,12 @@ class ProcessingApprovals {
                                  + "committed to cluster " + cluster + " (confirmed by the user, not checked here)",
                     current);
         }
+        if (NullSafe.isNonBlankString(JsonValues.text(agreed.get(TemplateReviews.COMMITTED_AS)))) {
+            return new Committed("the user's own index template '" + agreed.get(TemplateReviews.COMMITTED_AS)
+                                 + "' for Elasticsearch index '" + index + "' is committed to cluster " + cluster
+                                 + " in place of the agreed '" + agreed.get("name") + "', checked to map the plan's "
+                                 + "fields as agreed", current);
+        }
         return new Committed("the agreed index template '" + agreed.get("name") + "' for Elasticsearch index '"
                              + index + "' is committed to cluster " + cluster, current);
     }
@@ -227,7 +233,9 @@ class ProcessingApprovals {
             final Map<String, Object> agreed = KeptMapping.readAgreedTemplate(pipeline.getDescription())
                     .orElse(Map.of());
             final String devTools = NullSafe.get(agreed.get("dev_tools"), String::valueOf);
-            if (NullSafe.isNonEmptyString(devTools)) {
+            // The user's own template committed in its place: the agreed one would clash with it.
+            if (NullSafe.isNonEmptyString(devTools)
+                && NullSafe.isBlankString(JsonValues.text(agreed.get(TemplateReviews.COMMITTED_AS)))) {
                 out.add(UserActionEntries.esRequest(COMMIT_TEMPLATE, devTools, "Commit the agreed index template '"
                                                                                + agreed.get("name") + "' to cluster "
                                                                                + destination.get("cluster")

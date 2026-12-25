@@ -11846,7 +11846,21 @@ agreed). The request goes on the steps card (`commit-template`, `copy_only`) onl
 "Committed, check it" it reads the cluster again itself: found, the reply has `on_cluster` and no request; not
 found, the same call asks again ("Check again" / "Not yet", the count in the question), reading the cluster on each
 "Check again", up to `TemplateReviews.MAX_COMMIT_ASKS` (5) asks in all; still not found, `committed` and
-`on_cluster` say so, and "Not yet" ends the call as below. A cluster that can't be read, or holds the template under
+`on_cluster` say so, and "Not yet" ends the call as below. The block says the admin may commit templates of their
+own instead. Where another template applies to the index in the agreed one's place (by pattern, the highest
+priority), it is composed with its component templates as read (`ClusterTemplates.OnCluster.components`) and
+checked against the agreed template's explicit fields (`TemplateFit`): the same type, or one of its family
+(keyword/constant_keyword/wildcard, text/match_only_text, long/integer/short, date/date_nanos: noted) fits; another
+family, a field below one they map as a value, `index: false` or under `enabled: false`, or a field they don't map
+under dynamic false, runtime or strict, doesn't. A field they don't map under dynamic true is listed
+(`mapped_dynamically`) for verify_index to check once the sample is indexed (Elasticsearch can't resolve dynamic
+mappings before indexing); with a component template not read (FORBIDDEN, NOT_FOUND) it is `not_checked`, not
+refused. A template mapping none of the agreed fields explicitly isn't taken as theirs (a catch-all), so is treated
+as not committed. Fitting, the reply has `committed_template` and `template_fit`, its name is kept with the agreed
+template (`committed_as`), and the hint goes on to `create_processor_filter`, whose approval names it and offers
+no request to commit the agreed one (it would clash with theirs). Not fitting, what doesn't (`TemplateReviews.misfitBlock`)
+is shown above the same request and question, asked again with the count in it; still not fitting, `template_fit`
+and the hint hold indexing until the admin changes their templates or commits the agreed one over them. A cluster that can't be read, or holds the template under
 another that applies over it, isn't asked again. On "Not yet" (`committed`), the hint
 has the agent wait, then call `check_index_template` with the review id. Without forms the hint has the agent ask in
 the chat. Once it applies, the hint goes on to `create_processor_filter`. `create_processor_filter` refuses an Elasticsearch pipeline without an agreed template
@@ -12045,7 +12059,11 @@ so the Events hold values the indexing XSLT didn't write: check the XSLT's sourc
 dynamic false, runtime or strict the template doesn't map it, so documents keep it in `_source` only (or are rejected)
 however the XSLT writes it: add it to the template, then reindex. One documents hold unindexed, a Lucene index's (its
 doc lists the fields it indexes), or one whose documents or template can't be read keeps the advice to reindex or
-check again in a minute or two. On Elasticsearch, `dropped_fields` (`DroppedFields`, read through the core
+check again in a minute or two. On Elasticsearch, each field the agreed template maps explicitly must be mapped in
+the index (its Elastic Index doc's fields, read from the index's mapping) as the plan types it or as a type of its
+family (`VerifyIndexTool.mistypedCheck`, the families as `TemplateFit`): one of another family fails the run,
+naming the template change, then drop and reindex; said as a passing check where the user's own template was
+committed in the agreed one's place (`committed_as`). On Elasticsearch, `dropped_fields` (`DroppedFields`, read through the core
 `ElasticIgnoredFields`, as the user) lists the fields Elasticsearch left unindexed in the streams' documents (their
 `_ignored`): each with how many documents dropped it, why (a type clash, a keyword past `ignore_above`, or a name past
 the field limit, from the field's mapping, a keyword or wildcard field without its own `ignore_above` taking the

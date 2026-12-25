@@ -17,6 +17,7 @@
 package stroom.mcp.impl.tools;
 
 import stroom.ai.api.ElasticIndexTemplates;
+import stroom.ai.api.ElasticIndexTemplates.ComponentTemplate;
 import stroom.ai.api.ElasticIndexTemplates.IndexTemplate;
 import stroom.ai.api.ElasticIndexTemplates.IndexTemplates;
 import stroom.ai.api.ElasticIndexTemplates.OverlappingTemplate;
@@ -88,8 +89,9 @@ class ClusterTemplates {
         boolean notFound = false;
         for (final ElasticIndexDoc doc : docs) {
             final IndexTemplate template;
+            final IndexTemplates read;
             try {
-                final IndexTemplates read = elasticIndexTemplatesProvider.get().read(doc.asDocRef());
+                read = elasticIndexTemplatesProvider.get().read(doc.asDocRef());
                 template = read == null
                         ? null
                         : read.indexTemplate();
@@ -107,7 +109,7 @@ class ClusterTemplates {
             } else if (template.status() == Status.OK && NullSafe.isNonBlankString(template.name())) {
                 return new OnCluster(State.APPLIES, template.name(), template.overlapping().stream()
                         .map(OverlappingTemplate::name)
-                        .toList(), doc.getName(), null, template.body());
+                        .toList(), doc.getName(), null, template.body(), read.componentTemplates());
             } else if (template.status() == Status.NOT_FOUND) {
                 notFound = true;
             } else {
@@ -115,7 +117,7 @@ class ClusterTemplates {
             }
         }
         if (notFound) {
-            return new OnCluster(State.NONE, null, List.of(), docs.getFirst().getName(), null, null);
+            return new OnCluster(State.NONE, null, List.of(), docs.getFirst().getName(), null, null, List.of());
         }
         return OnCluster.unknown("Stroom couldn't read the cluster's index templates: " + String.join("; ",
                 unknown.stream().distinct().toList()));
@@ -211,15 +213,25 @@ class ClusterTemplates {
     /// @param readThrough The Elastic Index doc the templates were read through, or null.
     /// @param why         Why it isn't known, for [State#UNKNOWN], else null.
     /// @param body        The applying template as Elasticsearch returns it (JSON), for [State#APPLIES], else null.
+    /// @param components  The component templates the applying template is composed of, in its order, each as read
+    ///                    (or why not); empty for none.
     record OnCluster(State state,
                      String applies,
                      List<String> overlapping,
                      String readThrough,
                      String why,
-                     String body) {
+                     String body,
+                     List<ComponentTemplate> components) {
+
+        /// Null components are none.
+        OnCluster {
+            components = components == null
+                    ? List.of()
+                    : List.copyOf(components);
+        }
 
         static OnCluster unknown(final String why) {
-            return new OnCluster(State.UNKNOWN, null, List.of(), null, why, null);
+            return new OnCluster(State.UNKNOWN, null, List.of(), null, why, null, List.of());
         }
 
         /// @param name A template's name.

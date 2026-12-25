@@ -18,6 +18,7 @@ package stroom.mcp.impl.tools;
 
 import stroom.ai.api.ElasticIndexPresence.Presence;
 import stroom.ai.api.ElasticIndexTemplates;
+import stroom.ai.api.ElasticIndexTemplates.ComponentTemplate;
 import stroom.ai.api.ElasticIndexTemplates.IndexTemplate;
 import stroom.ai.api.ElasticIndexTemplates.IndexTemplates;
 import stroom.ai.api.ElasticIndexTemplates.ReadException;
@@ -103,13 +104,17 @@ final class ProcessingWorld {
     // The index template Stroom reads as applying to each Elastic Index doc's index, by the doc's uuid: none read
     // (the cluster can't be reached), unless a test says.
     final Map<String, IndexTemplate> clusterTemplatesRead = new LinkedHashMap<>();
+    // The component templates the applying template is composed of, as read, by the doc's uuid: none, unless a test
+    // says.
+    final Map<String, List<ComponentTemplate>> clusterComponentsRead = new LinkedHashMap<>();
     final ClusterTemplates clusterTemplates = new ClusterTemplates(new PipelineIndex(() -> feeds.docFinder,
             world.documentAccess), world.documentAccess, () -> index -> {
                 final IndexTemplate template = clusterTemplatesRead.get(index.getUuid());
                 if (template == null) {
                     throw new ReadException(Reason.CLUSTER_UNAVAILABLE, "Cluster ES_DEV can't be reached");
                 }
-                return new IndexTemplates(index.getName(), null, null, template, List.of());
+                return new IndexTemplates(index.getName(), null, null, template,
+                        clusterComponentsRead.getOrDefault(index.getUuid(), List.of()));
             });
     // Which pipelines are templates: none, unless a test says.
     final PipelineTemplates templates = Mockito.mock(PipelineTemplates.class);

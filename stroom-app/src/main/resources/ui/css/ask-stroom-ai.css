@@ -619,6 +619,10 @@
     border-top-left-radius: 0;
     border-top-right-radius: 0;
     border-top-style: dashed;
+    /* About 15 lines shown, the rest scrolled, so a long request (an index template, an XSLT) doesn't fill the chat;
+       Copy copies it whole. */
+    max-height: calc(15 * 1.5em + 2em);
+    overflow: auto;
 }
 
 .ai-code-language {

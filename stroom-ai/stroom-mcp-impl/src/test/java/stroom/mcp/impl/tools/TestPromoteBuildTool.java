@@ -1882,7 +1882,7 @@ class TestPromoteBuildTool {
                 Map.of("document", "documentation 'ACME - Survey'", "deleted", true)));
         // Nothing failed: the agent isn't asked to retell the tidy-up, the table says what was removed.
         assertThat(String.valueOf(promoted.get("hint"))).doesNotContain("tidy-up")
-                .contains("a sentence or two of plain words");
+                .contains("Then close with exactly this, and nothing more about the promotion");
         // What the tidy-up deleted isn't said to be left in the workspace, in the layout nor the steps.
         assertThat(String.valueOf(promoted.get("table"))).doesNotContain("Left in the workspace");
         assertThat(asList(promoted.get("promoted")))
@@ -2243,7 +2243,20 @@ class TestPromoteBuildTool {
                         "you may end or disable")
                 // Every pipeline is linked in the numbered list already: no section listing them again.
                 .doesNotContain("#### Earlier and related pipelines");
-        assertThat(String.valueOf(promoted.get("hint"))).contains(PromoteBuildTool.CLOSING);
+        // Closed with the tool's own sentence: the agent lists no steps of its own, so none are reordered.
+        assertThat(String.valueOf(promoted.get("hint"))).contains("\"Build '" + BUILD + "' is promoted. Its processing "
+                                                                  + "filters are turned off until you enable them, in "
+                                                                  + "the order the steps above give.\"",
+                "don't list them again, in any order, nor add open items of your own");
+    }
+
+    @Test
+    void thePromotionsClosingSaysItsFiltersAreOffOnlyWhereItMadeSome() {
+        assertThat(PromoteBuildTool.closing("bb", true)).contains("\"Build 'bb' is promoted. Its processing filters are "
+                                                                 + "turned off until you enable them");
+        assertThat(PromoteBuildTool.closing("bb", false)).contains("\"Build 'bb' is promoted. The steps above say what "
+                                                                  + "to do next.\"")
+                .doesNotContain("filters are turned off");
     }
 
     @Test

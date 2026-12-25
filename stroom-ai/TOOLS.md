@@ -5104,8 +5104,9 @@ streams.
   `[dashboard ...]`), and every filter is said with its pipeline linked and named by its kind (`filter 191 on the
   [indexing pipeline <name>](link)`, `PromotionLinks.filterOn`; the kind is the filter's `pipeline_kind`, from what
   the pipeline's stages do), never a bare id or a quoted name), `hint` (the promotion is done, in Stroom AI's chat
-  that the table is shown already, not to be repeated, then one closing instruction, `PromoteBuildTool.CLOSING`: a
-  sentence or two of plain words saying the build is promoted and the table's list says what to do next; no
+  that the table is shown already, not to be repeated, then one closing instruction, `PromoteBuildTool.closing`: the
+  sentence to close with, word for word (the build is promoted; its filters are off until enabled in the order the
+  steps give, where it made some), and not to list the steps, filters, requests or open items again; no
   `next`, `next_steps` or "Say ..." hint), `promoted` (what was done), `promoted_with_warnings`,
   `tidied_up` (per item: `document`, `streams_marked_deleted`, `shards_deleted` or `filters_deleted`, `deleted`, and
   `failed` or `skipped` where it was left; or `tidy_up: not done ...` when the user unticked it),

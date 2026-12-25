@@ -95,8 +95,6 @@ class PromoteBuildTool extends AbstractBuiltInTool {
     // The status of a finished promotion: its table shown to the user as it is (by Stroom AI's chat itself).
     private static final String PROMOTED = "promoted";
     // How the agent closes a promotion: plainly, pointing at the table, which says the rest.
-    static final String CLOSING = "Then close with a sentence or two of plain words: the build is promoted, and the "
-                                  + "table's list says what to do next.";
     // The status of a repeat call on a build promoted with nothing new in it since.
     static final String ALREADY_PROMOTED = "already_promoted";
     // What the chat remembers of the latest layout shown for a build: its review id.
@@ -2352,7 +2350,8 @@ class PromoteBuildTool extends AbstractBuiltInTool {
         result.put("hint", (context.session().isChat()
                 ? "The promotion is done. Its table is shown to the user in the chat already: don't repeat or restyle "
                   + "it."
-                : "The promotion is done. Show the user the table exactly as it is.") + " " + CLOSING);
+                : "The promotion is done. Show the user the table exactly as it is.") + " " + closing(build,
+                !filters.isEmpty() || !followOnFilters.isEmpty()));
         if (!warnings.isEmpty()) {
             result.put("promoted_with_warnings", warnings);
         }
@@ -2392,6 +2391,23 @@ class PromoteBuildTool extends AbstractBuiltInTool {
             result.put("processing_filters", filters);
         }
         return result;
+    }
+
+    /// What the agent closes the promotion with, word for word: the table's "What to do next" is the one list of what
+    /// to do, so the agent lists no steps, filters, requests or open items of its own (retold, they were reordered).
+    ///
+    /// @param build      The build.
+    /// @param newFilters Whether the promotion made processing filters, all created turned off.
+    /// @return The closing instruction, with the sentence to say.
+    static String closing(final String build, final boolean newFilters) {
+        final String said = newFilters
+                ? "Build '" + build + "' is promoted. Its processing filters are turned off until you enable them, "
+                  + "in the order the steps above give."
+                : "Build '" + build + "' is promoted. The steps above say what to do next.";
+        return "Then close with exactly this, and nothing more about the promotion: \"" + said + "\" The steps, the "
+               + "filters (processing_filters), the cluster admin's requests (user_actions) and whatever is still to "
+               + "do are in the table's What to do next: don't list them again, in any order, nor add open items of "
+               + "your own.";
     }
 
     // The promotion as the user sees it once done: where the build's documents went, as a tree in a code block with

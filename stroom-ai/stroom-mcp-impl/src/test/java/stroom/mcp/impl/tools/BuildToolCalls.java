@@ -411,8 +411,31 @@ final class BuildToolCalls {
                 return new ElicitResult(ElicitResult.Action.ACCEPT, Map.of("choice", checkAgainAnswer));
             }
             return commitQuestion(form) && !choosesFrom(form)
-                    ? new ElicitResult(ElicitResult.Action.ACCEPT, Map.of("choice", commitAnswer))
+                    ? new ElicitResult(ElicitResult.Action.ACCEPT, commitAnswer(form))
                     : answer;
+        }
+
+        // The answer to a form asking whether an index template is committed: its choice, where the form is one
+        // question of options; else its field's option, [TemplateReviews#APPROVE_NOT_YET] for [TemplateReviews#NOT_YET]
+        // while the template isn't agreed, and an answer that is none of its options typed as what to change.
+        @SuppressWarnings("unchecked")
+        private Map<String, Object> commitAnswer(final Map<String, Object> form) {
+            final Map<String, Object> properties = (Map<String, Object>) form.get("properties");
+            if (properties.containsKey("choice")) {
+                return Map.of("choice", commitAnswer);
+            }
+            final String field = properties.keySet().stream()
+                    .filter(key -> String.valueOf(properties.get(key)).contains(TemplateReviews.COMMITTED))
+                    .findFirst()
+                    .orElseThrow();
+            final String options = String.valueOf(properties.get(field));
+            if (TemplateReviews.NOT_YET.equals(commitAnswer) && options.contains(TemplateReviews.APPROVE_NOT_YET)) {
+                return Map.of(field, TemplateReviews.APPROVE_NOT_YET);
+            }
+            if (options.contains(commitAnswer)) {
+                return Map.of(field, commitAnswer);
+            }
+            return Map.of(field, TemplateReviews.CHANGE_IT, field + Consent.TYPED_SUFFIX, commitAnswer);
         }
 
         /// Answers the question whether to read the cluster again for a template it didn't show
@@ -426,9 +449,10 @@ final class BuildToolCalls {
             return this;
         }
 
-        /// Answers the question whether an agreed index template is committed ([TemplateReviews#COMMITTED] or
-        /// [TemplateReviews#NOT_YET]) with the answer given, where this user's own answer is none of its options
-        /// (by default [TemplateReviews#NOT_YET]).
+        /// Answers the question whether an index template is committed ([TemplateReviews#COMMITTED],
+        /// [TemplateReviews#NOT_YET] or [TemplateReviews#CHANGE_IT]) with the answer given, where this user's own
+        /// answer is none of its options (by default [TemplateReviews#NOT_YET]); any other answer is typed as what to
+        /// change.
         ///
         /// @param commitAnswer The answer.
         /// @return This user.

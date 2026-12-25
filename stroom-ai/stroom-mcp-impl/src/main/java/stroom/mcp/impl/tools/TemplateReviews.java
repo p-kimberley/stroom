@@ -63,6 +63,10 @@ class TemplateReviews {
     static final String NOT_YET = "Not yet";
     /// The answer that has the tool read the cluster again, where the template wasn't on it when last read.
     static final String CHECK_AGAIN = "Check again";
+    /// The answer, while the template isn't agreed yet, that agrees it and waits for the user to say it is committed.
+    static final String APPROVE_NOT_YET = "Approve it, not committed yet";
+    /// The last answer to whether the template is committed: to say, typed, what to change in it.
+    static final String CHANGE_IT = "Change it";
     /// The most times one call asks the user whether the template is committed, the first question included: the
     /// cluster is read again on each answer that it is, and the call ends once it is there or the asks run out.
     static final int MAX_COMMIT_ASKS = 5;
@@ -114,9 +118,9 @@ class TemplateReviews {
         this.clock = clock;
     }
 
-    /// The user reviews the index template in the chat, then confirms it in a short form; once they have, it is
-    /// kept with the pipeline as the agreed one, which create_processor_filter asks them to confirm is committed to
-    /// the cluster.
+    /// The index template's request for the cluster admin is shown with the form right under it, in one call: the user
+    /// approves it there, saying whether it is committed yet, or types what to change. Once approved it is kept with
+    /// the pipeline as the agreed one, which create_processor_filter asks them to confirm is committed to the cluster.
     ///
     /// @param call           The call, whose forms are its own.
     /// @param context        The call's context.
@@ -128,9 +132,10 @@ class TemplateReviews {
     /// @param components     The component templates it composes, by name.
     /// @param notes          What the template's parts came from, shown under it.
     /// @param reviewed       The review id given, or null.
-    /// @return The round to return (needs_review, only where no form can be asked), or empty once agreed.
+    /// @return The round to return (needs_review where no form can be asked, changes_asked where the user typed what
+    /// to change), else the answer to whether it is committed, where the form asked it.
     /// @throws ToolRefusal if the pipeline isn't the build's own, or the user declines.
-    Optional<Map<String, Object>> agree(final ToolCall call,
+    Agreement agree(final ToolCall call,
                                         final ToolCallContext context,
                                         final String action,
                                         final String pipelineUuid,
@@ -148,7 +153,7 @@ class TemplateReviews {
         if (sameAsAgreed(kept, name, body, destination, components, digest)) {
             // Already agreed, as it is: otherwise the template the user had agreed is checked again once committed, and
             // they are asked to review and confirm it a second time.
-            return Optional.empty();
+            return Agreement.NONE;
         }
         memory.showTemplate(devTools);
         // Where a form can be asked, the template is shown right above it in this call (in Stroom AI's chat; over /mcp
@@ -181,13 +186,22 @@ class TemplateReviews {
                               + ". The form that opens is where they confirm it or say what to change. Ending the "
                               + "turn after showing it lets the user commit the template before it is agreed."
                               + Consent.reviewNote(reviewed));
-            return Optional.of(round);
+            return new Agreement(Optional.of(round), Optional.empty());
         }
-        consent.requireShown(call, context.formTitled("Index template"), shown(name, devTools, notes),
-                Consent.Request.confirmation(action, "Use Elasticsearch index template '" + name + "' for index '"
-                                                     + destination.get("index name") + "' (cluster "
-                                                     + destination.get("cluster") + ")",
-                        summary(name, body)).boundTo(devTools));
+        // The request and its form in one: approving it says whether it is committed yet, so no template review of
+        // its own comes first.
+        final Optional<String> answer = askCommit(call, context, action, name, devTools, destination.get("cluster"),
+                true);
+        if (answer.isEmpty()) {
+            // The form couldn't be shown: the template confirmed on its own, as where no commit form can be.
+            consent.requireShown(call, context.formTitled("Index template"), shown(name, devTools, notes),
+                    Consent.Request.confirmation(action, "Use Elasticsearch index template '" + name + "' for index '"
+                                                         + destination.get("index name") + "' (cluster "
+                                                         + destination.get("cluster") + ")",
+                            summary(name, body)).boundTo(devTools));
+        } else if (isChanges(answer.get())) {
+            return new Agreement(Optional.of(changesAsked(action, answer.get())), Optional.empty());
+        }
         final Map<String, Object> agreed = new LinkedHashMap<>();
         agreed.put("name", name);
         agreed.put("index", destination.get("index name"));
@@ -200,7 +214,35 @@ class TemplateReviews {
         IndexTemplateAgreements.putDigests(kept, agreed, digest);
         pipelineDocs.write(doc.copy().description(KeptMapping.withAgreedTemplate(doc.getDescription(), agreed))
                 .build());
-        return Optional.empty();
+        return new Agreement(Optional.empty(), answer.map(given -> APPROVE_NOT_YET.equals(given)
+                ? NOT_YET
+                : given));
+    }
+
+    // Whether an answer to the commit form is what to change (typed, or Change it with nothing typed).
+    private static boolean isChanges(final String answer) {
+        return !COMMITTED.equals(answer) && !APPROVE_NOT_YET.equals(answer) && !NOT_YET.equals(answer);
+    }
+
+    // The round where the user asked for changes before agreeing the template: nothing agreed, the agent to make
+    // them and call again, which shows the changed request with its form.
+    private static Map<String, Object> changesAsked(final String action, final String changes) {
+        final Map<String, Object> round = new LinkedHashMap<>();
+        round.put("status", "changes_asked");
+        round.put("agreed", false);
+        final boolean said = !CHANGE_IT.equals(changes);
+        if (said) {
+            round.put("changes", changes);
+        }
+        round.put("hint", (said
+                ? "The user asked for changes to the index template (changes): it is not agreed. Make them"
+                : "The user wants the index template changed but didn't say how: it is not agreed. Ask them what "
+                  + "to change in the chat, then make the changes")
+                          + " (the field plan with " + ToolName.DRAFT_INDEX_MAPPING.id() + " where a field's mapping "
+                          + "changes, else check_index_template with the changed template), then call " + action
+                          + " again: the changed request is shown with its form. Nothing goes on the cluster before "
+                          + "then.");
+        return round;
     }
 
     /// What the user reviews right above the confirmation form: the template as a Dev Tools request, in a code block
@@ -501,7 +543,9 @@ class TemplateReviews {
     /// @param name         The template's name.
     /// @param destination  Where the pipeline writes.
     /// @param streamIds    The Events streams the template was checked over.
-    /// @return The result, with `on_cluster`, the hint, and the request in `user_actions` when not yet committed.
+    /// @param answered     The answer to whether it is committed given in this call as the template was agreed
+    ///                     ([Agreement#answered]), or empty to ask it.
+    /// @return The result, with `on_cluster`, the hint, and the request in `user_actions` where no form could ask.
     @SuppressWarnings("checkstyle:ParameterNumber")
     Map<String, Object> afterAgreement(final ToolCall call,
                                        final ToolCallContext context,
@@ -510,8 +554,10 @@ class TemplateReviews {
                                        final String pipelineUuid,
                                        final String name,
                                        final Map<String, Object> destination,
-                                       final List<Long> streamIds) {
-        return clusterStatusFirst(settled(call, context, action, result, pipelineUuid, name, destination, streamIds));
+                                       final List<Long> streamIds,
+                                       final Optional<String> answered) {
+        return clusterStatusFirst(settled(call, context, action, result, pipelineUuid, name, destination, streamIds,
+                answered));
     }
 
     /// The result with whether the template is on the cluster first (`on_cluster`, `committed`,
@@ -538,7 +584,8 @@ class TemplateReviews {
                                         final String pipelineUuid,
                                         final String name,
                                         final Map<String, Object> destination,
-                                        final List<Long> streamIds) {
+                                        final List<Long> streamIds,
+                                        final Optional<String> answered) {
         final String devTools = NullSafe.string((String) result.get("dev_tools"));
         final Object cluster = destination.get("cluster");
         final Object index = destination.get("index name");
@@ -552,18 +599,22 @@ class TemplateReviews {
                                + "over it (on_cluster): tell the user, and index only once they say which is meant.");
             return result;
         }
-        withCommitAction(result, new DocRef(PipelineDoc.TYPE, pipelineUuid), name, destination);
         // Kept for the session, so check_index_template can be given its review id rather than the template.
         memory.showTemplate(devTools);
-        showCommitRequest(call, context, action, devTools, cluster);
         final String check = ToolName.CHECK_INDEX_TEMPLATE.id() + " with reviewed='" + Consent.reviewId(devTools)
                              + "' and events_stream_ids=" + streamIds;
-        final String agreed = "The user agreed this index template; it is kept with the pipeline. Its request "
-                              + "(dev_tools) is shown for the cluster admin to copy (user_actions), never a button. ";
+        final String agreed = "The user agreed this index template; it is kept with the pipeline. ";
         final String notBefore = " Don't create_processor_filter before it is on the cluster.";
-        final Optional<String> answer = askCommitted(call, context, action, name, cluster);
+        // Asked with the request right above it, unless asked as the template was agreed in this call.
+        final Optional<String> answer = answered.isPresent()
+                ? answered
+                : askCommit(call, context, action, name, devTools, cluster, false);
         if (answer.isEmpty()) {
-            result.put("hint", agreed + "Ask the user whether the cluster admin has committed it ('" + COMMITTED
+            // No form: the request for the cluster admin to copy comes with the result, never a button.
+            withCommitAction(result, new DocRef(PipelineDoc.TYPE, pipelineUuid), name, destination);
+            result.put("hint", agreed + "Its request (dev_tools) is shown for the cluster admin to copy "
+                               + "(user_actions). Ask the user whether the cluster admin has committed it ('"
+                               + COMMITTED
                                + "' (recommended) or '" + NOT_YET + "'). On '" + COMMITTED + "': " + check
                                + ", which reads the cluster; on '" + NOT_YET + "', wait for them to say it is."
                                + notBefore);
@@ -572,7 +623,15 @@ class TemplateReviews {
         if (NOT_YET.equals(answer.get())) {
             result.put("committed", "not yet, as the user said");
             result.put("hint", agreed + "The user said it isn't committed yet: wait for them to say it is, then "
-                               + check + "." + notBefore);
+                               + check + " (it shows the request again, with the question)." + notBefore);
+            return result;
+        }
+        if (isChanges(answer.get())) {
+            result.put("committed", "not yet: the user asked for changes");
+            result.putAll(changesAsked(action, answer.get()));
+            result.remove("status");
+            result.put("agreed", "the template before the changes; the changed one is agreed once its form is "
+                                 + "answered");
             return result;
         }
         // Checked here, as the user asked: the cluster read again, and while it doesn't show the template, the user
@@ -646,24 +705,54 @@ class TemplateReviews {
         };
     }
 
-    // Whether the cluster admin has committed the template, asked in a form; empty where no form can be shown (the
-    // agent then asks in the chat).
-    private Optional<String> askCommitted(final ToolCall call,
-                                          final ToolCallContext context,
-                                          final String action,
-                                          final String name,
-                                          final Object cluster) {
+    // The request for the cluster admin to run, shown right above the form asking whether it is committed (in Stroom
+    // AI's chat in this call; over /mcp the call stops once to show it), so it can be committed before the user
+    // answers. The answer: COMMITTED, APPROVE_NOT_YET (agreeing) or NOT_YET, else what to change as typed (CHANGE_IT
+    // where nothing was); empty where no form can be shown (the agent then asks in the chat).
+    @SuppressWarnings("checkstyle:ParameterNumber")
+    private Optional<String> askCommit(final ToolCall call,
+                                       final ToolCallContext context,
+                                       final String action,
+                                       final String name,
+                                       final String devTools,
+                                       final Object cluster,
+                                       final boolean agreeing) {
         final String question = "Has the cluster admin committed index template '" + name + "' to cluster "
-                                + cluster + "?";
-        if (consent.takesChatAnswer(context, action, question)) {
+                                + cluster + "?" + (agreeing
+                ? " Either of the first two answers approves the template shown above."
+                : "");
+        if (NullSafe.isBlankString(devTools) || consent.takesChatAnswer(context, action, question)) {
             return Optional.empty();
         }
-        final Optional<String> chosen = consent.choose(call, context.formTitled("Commit the index template"),
-                action, question, List.of(COMMITTED, NOT_YET), "Committed to the cluster?");
-        if (chosen.isEmpty()) {
+        final ToolCallContext titled = context.formTitled("Commit the index template");
+        ShownAgain.showFirst(call, titled, consent, null, null, null, commitBlock(devTools, cluster),
+                        context.startedMs(), "a short form asks the user whether it is committed")
+                .ifPresent(showing -> {
+                    throw ShownAgain.stop(context, showing);
+                });
+        final Consent.OpenQuestion asked = new Consent.OpenQuestion("Committed to the cluster?", List.of(COMMITTED,
+                agreeing
+                        ? APPROVE_NOT_YET
+                        : NOT_YET), CHANGE_IT, "What to change");
+        final Optional<String> answer = consent.chooseOrTypeEach(call, titled, action, question,
+                        Map.of("commit", asked))
+                .map(answers -> answers.get("commit"))
+                .filter(NullSafe::isNonBlankString);
+        if (answer.isEmpty()) {
             consent.askInChat(context, action, question);
         }
-        return chosen;
+        return answer;
+    }
+
+    /// The request for the cluster admin, as shown right above the form asking whether it is committed: a heading,
+    /// a line for the admin, and the request in a code block (the chat scrolls a long one).
+    ///
+    /// @param devTools The template as a Dev Tools request.
+    /// @param cluster  The cluster it goes on.
+    /// @return The request, as Markdown.
+    static String commitBlock(final String devTools, final Object cluster) {
+        return "### Commit the index template\n\nFor the cluster admin to run in Dev Tools on cluster " + cluster
+               + ", then answer below:\n\n```\n" + devTools.strip() + "\n```";
     }
 
     // Whether to read the cluster again, asked where it didn't show the template the user said is committed; empty
@@ -678,23 +767,6 @@ class TemplateReviews {
                                 + "committed it? (" + ask + " of " + MAX_COMMIT_ASKS + ")";
         return consent.choose(call, context.formTitled("Commit the index template"), action, question,
                 List.of(CHECK_AGAIN, NOT_YET), "Check again?");
-    }
-
-    // In Stroom AI's chat, the request for the cluster admin to copy right above the question whether it is
-    // committed, so it can be committed before the user answers: the call's steps card only comes with its result,
-    // after the answer. Shown even where the template was agreed in this call: the request in the template's own
-    // table, further up, is easily missed.
-    private static void showCommitRequest(final ToolCall call,
-                                          final ToolCallContext context,
-                                          final String action,
-                                          final String devTools,
-                                          final Object cluster) {
-        if (NullSafe.isBlankString(devTools) || !context.userQuestions().canShow()) {
-            return;
-        }
-        context.userQuestions().show(action, call.id(), "commit-request-" + Consent.reviewId(devTools),
-                "### Commit the index template\n\nFor the cluster admin to run in Dev Tools on cluster " + cluster
-                + ", then answer below:\n\n```\n" + devTools.strip() + "\n```");
     }
 
     /// The agreed template's request, shown for the cluster admin to copy.
@@ -774,5 +846,20 @@ class TemplateReviews {
     /// @param xsltChanged Whether the indexing XSLT changed since it was agreed.
     record Agreed(String name, String reviewId, String agreedAt, boolean xsltChanged) {
 
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// What [#agree] came to.
+    ///
+    /// @param round    The round to return in place of going on, or empty.
+    /// @param answered The answer to whether the template is committed ([#COMMITTED] or [#NOT_YET]), where the form
+    ///                 agreeing it asked it; empty to ask it after.
+    record Agreement(Optional<Map<String, Object>> round, Optional<String> answered) {
+
+        /// Nothing returned and nothing answered: already agreed.
+        static final Agreement NONE = new Agreement(Optional.empty(), Optional.empty());
     }
 }

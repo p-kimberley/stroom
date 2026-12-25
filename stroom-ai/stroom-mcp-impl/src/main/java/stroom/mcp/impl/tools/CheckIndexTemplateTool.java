@@ -31,6 +31,7 @@ import stroom.ai.impl.tools.ToolSchema.ObjectSchema;
 import stroom.ai.impl.tools.ToolText;
 import stroom.ai.impl.tools.indexing.EcsSchema;
 import stroom.ai.impl.tools.indexing.ExampleTemplates;
+import stroom.ai.impl.tools.indexing.IndexTemplates;
 import stroom.ai.impl.tools.indexing.IndexTemplates.NamedTemplate;
 import stroom.ai.impl.tools.indexing.IndexingHelpers;
 import stroom.ai.impl.tools.indexing.TemplateCheck;
@@ -136,8 +137,10 @@ class CheckIndexTemplateTool extends AbstractBuiltInTool {
                              + "Components are merged as Elasticsearch composes them. An existing index's mapping "
                              + "may be given instead. Returns whether it is compatible and each change needed, mostly "
                              + "to the indexing XSLT, to flag to the user before anything is changed. A compatible "
-                             + "index template (with index_patterns) is shown to the user right above a form to "
-                             + "confirm it, in the same call, and kept with the pipeline as the agreed one.")
+                             + "index template (with index_patterns) is shown as the cluster admin's request right "
+                             + "above a form, in the same call, where the user approves it (saying whether it is "
+                             + "committed yet) or says what to change; approved, it is kept with the pipeline as the "
+                             + "agreed one.")
                 .parameters(ObjectSchema.builder()
                         .addStringProperty(PIPELINE_UUID_ARG, ProposeIndexTemplateTool.PIPELINE_UUID_DESCRIPTION)
                         .addStringProperty(TEMPLATE_ARG, "The Elasticsearch index template as the user gave it: a "
@@ -306,15 +309,19 @@ class CheckIndexTemplateTool extends AbstractBuiltInTool {
             // commit, as a second template clashing with it.
             return TemplateReviews.committedAsGiven(result, applying.get(), destination);
         }
-        final Optional<Map<String, Object>> gate = reviews.agree(call, context, ToolName.CHECK_INDEX_TEMPLATE.id(),
+        final TemplateReviews.Agreement gate = reviews.agree(call, context, ToolName.CHECK_INDEX_TEMPLATE.id(),
                 pipelineUuid, destination,
                 templateName, own, components, TemplateReviews.notesOf(result), reviewed);
-        if (gate.isPresent()) {
-            return TemplateReviews.asking(gate.get(), result);
+        if (gate.round().isPresent()) {
+            return TemplateReviews.asking(gate.round().get(), result);
         }
         result.put("agreed", true);
+        // The request for the cluster admin, shown again with the question whether it is committed and named by its
+        // review id in the hint: without it, a call made again with that id once the admin has committed it shows
+        // no request, and the hint names a review id of nothing.
+        result.putIfAbsent("dev_tools", IndexTemplates.devTools(templateName, own));
         return reviews.afterAgreement(call, context, ToolName.CHECK_INDEX_TEMPLATE.id(), result, pipelineUuid,
-                templateName, destination, streamIds);
+                templateName, destination, streamIds, gate.answered());
     }
 
     // The component templates given or remembered, with any still missing filled in from those kept in the build:

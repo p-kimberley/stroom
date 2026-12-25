@@ -196,11 +196,11 @@ class ProposeIndexTemplateTool extends AbstractBuiltInTool {
                              + "theirs reported to rename in the field plan. Without an example, the user is asked "
                              + "in a form whether they have one (to paste in the chat) or none (built from the field "
                              + "plan alone; without_example where no form can be shown). Checked against the "
-                             + "documents the pipeline writes; when it fits, it is shown right above a form in the "
-                             + "same call where the user confirms it (or corrects it: check_index_template), and the "
-                             + "agreed template "
-                             + "is kept with the pipeline. The user then has the cluster admin commit it, and "
-                             + "create_processor_filter starts indexing once they confirm that. existing_index in "
+                             + "documents the pipeline writes; when it fits, its request for the cluster admin is "
+                             + "shown right above a form in the same call where the user approves it, saying whether "
+                             + "it is committed yet, or says what to change (or corrects it: check_index_template), "
+                             + "and the agreed template is kept with the pipeline. Once it is on the cluster, "
+                             + "create_processor_filter starts indexing. existing_index in "
                              + "the reply: the index name already holds documents on the cluster; tell the user, "
                              + "so it is dropped or renamed before indexing.")
                 .parameters(ObjectSchema.builder()
@@ -508,15 +508,15 @@ class ProposeIndexTemplateTool extends AbstractBuiltInTool {
                                + "confirmation.");
             return result;
         }
-        final Optional<Map<String, Object>> gate = reviews.agree(call, context, ToolName.PROPOSE_INDEX_TEMPLATE.id(),
+        final TemplateReviews.Agreement gate = reviews.agree(call, context, ToolName.PROPOSE_INDEX_TEMPLATE.id(),
                 pipelineUuid, destination, name,
                 body, components, TemplateReviews.notesOf(result), reviewed);
-        if (gate.isPresent()) {
-            return TemplateReviews.asking(gate.get(), result);
+        if (gate.round().isPresent()) {
+            return TemplateReviews.asking(gate.round().get(), result);
         }
         result.put("agreed", true);
         return reviews.afterAgreement(call, context, ToolName.PROPOSE_INDEX_TEMPLATE.id(), result, pipelineUuid, name,
-                destination, streamIds);
+                destination, streamIds, gate.answered());
     }
 
     // Keeps the example given in this call, or the kept one with component templates given now, in the build.

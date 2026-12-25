@@ -11819,16 +11819,20 @@ The template is then checked against the documents the pipeline writes: up to 50
 JSON XML its XSLT sends to the ElasticIndexingFilter (`TemplatePipelines.documents`, audited as viewed), within the
 session's time limit for a long call. A template that doesn't fit (`self_check`) is shown, not put for
 confirmation. One that fits goes to the agreement (`TemplateReviews.agree`): where forms can be shown, the Dev Tools
-request in a code block, with the notes (`from_example`, `notes`, `data_stream`: `TemplateReviews.shown`), is shown
-right above a short form where the user confirms it, in the same call (`Consent.requireShown`; in Stroom AI's chat
-in the chat, over /mcp a `needs_showing` stop once), bound to the request. Without forms, a `needs_review` round
+request for the cluster admin ("Commit the index template", a code block to copy: `TemplateReviews.commitBlock`) is
+shown right above one form, in the same call (in Stroom AI's chat in the chat, over /mcp a `needs_showing` stop once):
+"Committed, check it" / "Approve it, not committed yet" / "Change it" with a box for what to change. Either of the
+first two approves the template; no review of it comes first, and the notes (`from_example`, `notes`,
+`data_stream`) stay in the reply. "Change it" agrees nothing: a `changes_asked` round with the typed `changes`, for
+the agent to redraft (the field plan, or the template through `check_index_template`) and call again, which shows
+the changed request with its form. Where the form couldn't be shown, the template is confirmed on its own as before
+(`Consent.requireShown`, bound to the request). Without forms, a `needs_review` round
 whose `dev_tools` the agent shows, then, called again with `reviewed=<review_id>`, refused for want of a form. Agreed, it is kept with the pipeline (`KeptMapping.withAgreedTemplate`) with its
 index, cluster, component names, the digest of the indexing XSLT, the time and the request; the reply reads which
-template applies to the index on the cluster (`on_cluster`, through the index's Elastic Index doc). Not yet on it, the
-reply carries the `commit-template` request, shown for the cluster admin to copy (`copy_only`: no Done button),
-and the tool asks in its own form whether it is committed ("Committed, check it" / "Not yet"; `TemplateReviews`,
-also from `check_index_template`). In Stroom AI's chat the request is shown right above that form ("Commit the index
-template", a code block to copy), as the call's steps card only comes with its result, after the answer. On
+template applies to the index on the cluster (`on_cluster`, through the index's Elastic Index doc). Not yet on it
+and already agreed (a later `check_index_template`, given the review id), the same block and form are shown again
+("Committed, check it" / "Not yet" / "Change it"; changes asked keep the agreed template until the changed one is
+agreed). The request goes on the steps card (`commit-template`, `copy_only`) only where no form could ask. On
 "Committed, check it" it reads the cluster again itself: found, the reply has `on_cluster` and no request; not
 found, the same call asks again ("Check again" / "Not yet", the count in the question), reading the cluster on each
 "Check again", up to `TemplateReviews.MAX_COMMIT_ASKS` (5) asks in all; still not found, `committed` and
@@ -11944,8 +11948,9 @@ example) the same way.
   `TemplateOverlaps`), `component_templates`,
   `template_name`, `index`, `cluster`, `pipeline_link`, `stopped_early`/`stepped`; then `committed_template` with
   `on_cluster` (the template given is the one committed and applying), `needs_review` or `agreed:
-  true` with `on_cluster` and, while it isn't on the cluster, the `commit-template` request and the form to end the
-  turn with, as for `propose_index_template`.
+  true` with `on_cluster` (and `dev_tools`, the request) and, while it isn't on the cluster, the request shown right above
+  the form asking whether it is committed, as for `propose_index_template`; `changes_asked` where the user typed what
+  to change.
 * **Refuses**: no `pipeline_uuid`, streams or template; a template that can't be read; `max_records` out of range;
   an index other than the build's doc names; the kept example's own name; the same input, stepping and cancellation
   refusals as `propose_index_template`.

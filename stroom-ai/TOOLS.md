@@ -4683,7 +4683,8 @@ from documentation the model knew, none given, and promotion then held for it).
   `build`, `sample` (format), `feeds`, `sample_streams` by type, `xslts`, `pipelines`, `events_streams` (up to 20),
   `unmapped_fields` (each field processing reported as read by no rule and not yet mapped or in `ignored_fields`,
   with its raw streams; the `unmapped` step stays to do until there are none, so a build
-  doesn't go on with fields silently unmapped), `works_from`. With `full: true`, each step's description and tools and each document's path.
+  doesn't go on with fields silently unmapped; its next step says to show them as one table and ask which to map in
+  one question for all of them, as the step has no form of its own), `works_from`. With `full: true`, each step's description and tools and each document's path.
   `skip_stage` is kept in the build's record (`BuildRecords.SKIPPED_STAGES`), not one node's memory. A skipped
   stage's pipelines (indexing for `indexing`, forwarding for `cef_output`) are left out of `before_promotion`'s
   checks, as promote_build leaves them in the build (`BuildPlan.pipelineStagesSkipped`).

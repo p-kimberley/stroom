@@ -510,14 +510,17 @@ class TestBuildPlan {
     @Test
     void fieldsProcessingReportsAsReadByNoRuleAreDecidedBeforeTheBuildGoesOn() {
         // Fields processing reports as read by no rule are put to the user (mapped, then reprocessed, or left out)
-        // before the build goes on, not left silently unmapped.
+        // before the build goes on, not left silently unmapped: in one question for all of them, as this step has no
+        // form of its own (asked about each, the agent puts one question a field in a form).
         facts.unmapped = new LinkedHashMap<>(Map.of("dlp_policy", List.of(7L)));
 
         final Map<String, Object> status = elasticStatus(false, true, List.of());
 
         assertThat(((Map<?, ?>) status.get("next")).get("step")).isEqualTo("unmapped");
         assertThat(String.valueOf(status.get("next")))
-                .contains("ask the user about each field in unmapped_fields", "reprocess_streams", "ignored_fields");
+                .contains("show the user unmapped_fields as one table and ask once, in one question for all of them",
+                        "reprocess_streams", "ignored_fields")
+                .doesNotContain("ask the user about each field");
         assertThat(status.get("unmapped_fields")).isEqualTo(List.of(Map.of("field", "dlp_policy",
                 "streams", List.of(7L))));
 

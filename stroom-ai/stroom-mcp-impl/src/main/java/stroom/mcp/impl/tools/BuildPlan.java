@@ -2133,8 +2133,9 @@ public class BuildPlan {
                     "then check_events");
             case "unmapped" -> call(ToolName.BUILD_TRANSLATION_XSLT.id(), args("uuid", "<the translation XSLT's uuid>",
                             "changes", "<each field in unmapped_fields mapped, or added to ignored_fields>"),
-                    "ask the user about each field in unmapped_fields: map it, then reprocess_streams the streams it "
-                    + "lists, or leave it out (ignored_fields, no reprocessing needed); then build_status. Tell the "
+                    "show the user unmapped_fields as one table and ask once, in one question for all of them (not "
+                    + "one question a field), which to map; map those, then reprocess_streams the streams they list, "
+                    + "and leave the rest out (ignored_fields, no reprocessing needed); then build_status. Tell the "
                     + "user the Error streams already written keep their 'No rule reads field' lines until those "
                     + "streams are reprocessed (reprocess_streams, if they want them gone)");
             case "validated" -> call(ToolName.CHECK_EVENTS.id(), args("stream_ids", orElse(events,

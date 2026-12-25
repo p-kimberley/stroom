@@ -119,8 +119,9 @@ final class IndexFieldClashes {
     }
 
     /// Notes where a path the tool gave a field of its own looks like one a planned field reads (`User/Id` of an
-    /// action beside `EventSource/User/Id`): it could be a second source of that field, or keep its own, as the user
-    /// says. Nothing is merged: one field of every user and one of each are both wanted at times (the user's).
+    /// action beside `EventSource/User/Id`): it keeps its own field, and the user can make it a second source of that
+    /// field by amending the plan in its form. Nothing is merged: one field of every user and one of each are both
+    /// wanted at times (the user's).
     ///
     /// @param fields The plan's fields.
     /// @param tools  The names of the fields the tool planned of its own accord.
@@ -142,9 +143,10 @@ final class IndexFieldClashes {
                 if (FieldPlans.branches(planned.source()).stream().anyMatch(branch -> tail.equals(tail(branch)))
                     && !recipientAsActor(planned, own)) {
                     notes.add(own.source() + " (planned as '" + own.name() + "') is a " + tail + " like '"
-                              + planned.name() + "' reads (" + planned.source() + "): ask the user whether it "
-                              + "should also feed '" + planned.name() + "' (a second source: '" + planned.source()
-                              + " | " + own.source() + "'), keep a field of its own, or both.");
+                              + planned.name() + "' reads (" + planned.source() + "): kept as a field of its own. "
+                              + "Don't ask the user about it: the Index plan form lets them have it also feed '"
+                              + planned.name() + "' (a second source: '" + planned.source() + " | " + own.source()
+                              + "').");
                     break;
                 }
             }

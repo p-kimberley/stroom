@@ -345,7 +345,7 @@ class TestDraftIndexMappingTool {
         assertThat((List<String>) reply.get("fields_rare")).containsExactly("acme.ticket <- " + source);
         assertThat((List<String>) reply.get("fields_not_in_sample")).doesNotContain("acme.ticket <- " + source);
         assertThat((String) reply.get("hint")).contains("fields_rare: the translation writes their source",
-                "or keep it");
+                "they stay in the plan, indexed whenever an event has it");
     }
 
     @Test
@@ -390,6 +390,7 @@ class TestDraftIndexMappingTool {
         assertThat(names).hasSize(fieldNames(drafted).size());
         assertThat(((List<String>) amended.get("ecs_check")).stream().map(p -> p.split(" ")[0]).toList())
                 .containsExactly("acme.*");
+        assertNoAskOfItsOwn((String) amended.get("hint"));
         // The tools take the plan from the session.
         assertThat(world.plans.given(null, List.of("ecs-firewall-v1"), null).fields().getLast().name())
                 .isEqualTo("acme.ticket");
@@ -521,7 +522,7 @@ class TestDraftIndexMappingTool {
     }
 
     @Test
-    void aPathLikeOneAFieldReadsIsPutToTheUserNotMerged() {
+    void aPathLikeOneAFieldReadsKeepsItsOwnFieldWithoutAskingTheUser() {
         final Map<String, Integer> population = new LinkedHashMap<>(POPULATED);
         population.put("EventSource/User/Id", 100);
         world.populated(population, Map.of());
@@ -533,6 +534,13 @@ class TestDraftIndexMappingTool {
         assertThat(JsonValues.strings(result.get("draft_notes"))).anyMatch(note -> note.startsWith(
                 "EventDetail/Authenticate/User/Id (planned as 'firewall.authenticate.user.id') is a User/Id like "
                 + "'user.name' reads"));
+        // Said as what the plan does: a note asking the user about each such path made the agent put one question
+        // per path to the user in a form of its own, beside the plan's form.
+        assertThat(JsonValues.strings(result.get("draft_notes")))
+                .filteredOn(note -> note.startsWith("EventDetail/Authenticate/User/Id (planned as"))
+                .singleElement().asString()
+                .contains("kept as a field of its own", "the Index plan form lets them have it also feed 'user.name'")
+                .doesNotContain("ask the user whether");
     }
 
     // --------------------------------------------------------------------------------
@@ -1088,7 +1096,8 @@ class TestDraftIndexMappingTool {
     @Test
     @SuppressWarnings("unchecked")
     void inTheChatADraftWithSomethingToActOnFirstGoesBackToTheAgent() {
-        // A field none of the Events read has: the agent asks the user about it before the plan is put to them.
+        // A field none of the Events read has: the agent is told of it before the plan is put to the user, as what
+        // the plan does, not as a question for the user.
         final String source = "EventDetail/Alert/Data[@Name='Ticket']/@Value";
         final ChatTableUser user = ChatTableUser.suggesting();
 
@@ -1102,6 +1111,7 @@ class TestDraftIndexMappingTool {
 
         assertThat(drafted).containsEntry("status", "needs_showing").containsKey("fields_not_in_sample");
         assertThat((List<String>) drafted.get("fields_not_in_sample")).contains("acme.ticket <- " + source);
+        assertNoAskOfItsOwn((String) drafted.get("hint"));
         assertThat(user.chat()).noneMatch(said -> said.startsWith(ChatTableUser.TABLE + "## Index fields"))
                 .noneMatch(said -> said.startsWith(ChatTableUser.FORM + "Index plan"));
     }
@@ -1493,6 +1503,16 @@ class TestDraftIndexMappingTool {
                 .get("body");
         assertThat(body).doesNotContainKey("composed_of");
         assertThat(TemplateMappings.readMappingFields(body).get("Email.Recipient")).containsEntry("type", "object");
+    }
+
+    // A plan's hint states what the plan does with each finding and leaves changes to the Index plan form: none of it
+    // tells the agent to ask the user (the agent made a form of its own of one question per finding, beside the plan's
+    // form).
+    private static void assertNoAskOfItsOwn(final String hint) {
+        assertThat(hint).contains("Don't ask the user about each", "Don't go through them with the user");
+        assertThat(hint.replace("Don't ask the user", "").replace("don't ask them yourself", ""))
+                .doesNotContainIgnoringCase("ask the user")
+                .doesNotContainIgnoringCase("with the user;");
     }
 
     private Map<String, Object> draft(final Map<String, Object> arguments, final ToolCallContext context) {

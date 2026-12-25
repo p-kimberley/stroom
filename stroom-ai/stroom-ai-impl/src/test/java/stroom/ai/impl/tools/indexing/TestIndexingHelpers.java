@@ -160,7 +160,9 @@ class TestIndexingHelpers {
                 Map.of("field", "Destination.Location.Country",
                         "source", "EventDetail/Network/*/Destination/Device/Location/Country", "populated", "40%"),
                 Map.of("field", "Rule", "source", "EventDetail/Network/*/Rule", "populated", "not in the sample")));
-        assertThat((String) replaced.get("hint")).contains("extra_fields");
+        // Said as what the draft does: asking the user about each field made the agent ask one question per field.
+        assertThat((String) replaced.get("hint")).contains("extra_fields", "are left out",
+                "Don't ask the user about each").doesNotContain("Ask the user about each");
         // Kept with a plan, the old XSLT's fields are the plan's.
         final FieldPlan kept = FieldPlan.of("elasticsearch", "old", "@timestamp", List.of(
                 PlannedField.of("Rule", "keyword", "EventDetail/Network/*/Rule")));

@@ -54,7 +54,8 @@ public final class IndexingHelpers {
     /// Each backend's index doc type.
     public static final Map<String, String> INDEX_TYPE = Map.of("lucene", "Index", "elasticsearch", "ElasticIndex");
     /// The hint a drafted or amended plan comes back with.
-    public static final String PLAN_HINT = "Review unmapped paths with the user; add any they want with "
+    public static final String PLAN_HINT = "Paths left unmapped stay out of the index. Don't go through them with "
+                                           + "the user: the Index plan form lets them add any, which you add with "
                                            + "changes={\"fields\": [...]} (only what changes: the plan is kept for "
                                            + "the session). Once the plan is as you propose it, "
                                            + "draft_index_mapping confirm=true puts it to the user to accept or "
@@ -63,11 +64,11 @@ public final class IndexingHelpers {
                                            + "plan (or index_plan=), so write_documentation generates the Field "
                                            + "mapping section.";
     /// The hint when a draft leaves out fields of the index it replaces.
-    public static final String REPLACED_HINT = "Ask the user about each field the old index wrote that this draft "
-                                               + "doesn't: add it (under which name: an ECS field, "
-                                               + "get_field_conventions name=ecs ecs_fields=<set>) with "
-                                               + "extra_fields and draft again, or leave it out. Those not in the "
-                                               + "sample hold nothing to index from it.";
+    public static final String REPLACED_HINT = "The fields the old index wrote that this draft doesn't are left "
+                                               + "out. Don't ask the user about each: the Index plan form lets them "
+                                               + "add any back, which you add with extra_fields (under an ECS name: "
+                                               + "get_field_conventions name=ecs ecs_fields=<set>) and draft again. "
+                                               + "Those not in the sample hold nothing to index from it.";
 
     private static final Pattern VALUE_PART = Pattern.compile("\\{[^}]*\\}");
     // A path reading one named Data entry's value: its name.

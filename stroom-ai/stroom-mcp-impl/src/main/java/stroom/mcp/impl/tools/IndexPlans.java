@@ -622,20 +622,21 @@ class IndexPlans {
         }
         reply.put("hint", IndexingHelpers.PLAN_HINT + (reply.containsKey("fields_not_in_sample")
                 ? " fields_not_in_sample: no event read has their source, and the translation doesn't write it (the "
-                  + "tools read part of each stream, so this is no proof the data never has it): ask the user, for "
-                  + "each, whether to leave it out (changes= with remove), have the translation write it first (if "
-                  + "the source's data has it), or keep it (if the data has it on events the sample didn't reach)."
+                  + "tools read part of each stream, so this is no proof the data never has it): they stay in the "
+                  + "plan, indexed whenever an event has it. Don't ask the user about each: the Index plan form lets "
+                  + "them drop any (changes= with remove)."
                 : "") + (reply.containsKey("fields_rare")
                 ? " fields_rare: the translation writes their source, though no event read has it (a rare one): "
                   + "they stay in the plan, indexed whenever an event has it; nothing to change."
                 : "") + (reply.containsKey("ecs_check")
-                ? " ecs_check: the plan mixes names ECS has no place for with ECS's own: ask the user, for each, "
-                  + "whether to rename it (its ECS name, or under the source's own namespace) or keep it as it is "
-                  + "(custom_namespaces), before saving. A pasted template can mix flat and ECS names."
+                ? " ecs_check: the plan mixes names ECS has no place for with ECS's own: they keep their names "
+                  + "(custom_namespaces). Don't ask the user about each: the Index plan form lets them rename any "
+                  + "(its ECS name, or under the source's own namespace). A pasted template can mix flat and ECS "
+                  + "names."
                 : "") + (reply.containsKey("core_fields_mostly_empty")
                 ? " core_fields_mostly_empty: core fields of the convention (and the time field) that most events "
-                  + "read leave empty (or all of them): tell the user, naming each one's Events path, and ask whether "
-                  + "to read it from another path (one the events of that kind have) or keep it as it is."
+                  + "read leave empty (or all of them): they stay as they are. Don't ask the user about each: the "
+                  + "Index plan form lets them name another path (one the events of that kind have)."
                 : "") + (reply.containsKey("data_sources")
                 ? " data_sources: these fields' sources miss the Data the Events hold (a Data element read for "
                   + "its value, or a Data entry the Events also hold elsewhere): correct each (changes=), or tell the "

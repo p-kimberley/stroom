@@ -45,12 +45,11 @@ class PromotionReview {
         // Static methods only.
     }
 
-    /// The layout as the user sees it right above the approval form: a heading, then the layout as a nested list of
-    /// folders ([PromotionLayout#promotionList]), never a tree drawn in a code block, which a screen reader reads as
-    /// noise.
+    /// The layout as the user sees it right above the approval form: a heading, then the layout as a tree of folders in
+    /// a code block, with links to its folders already there ([PromotionLayout#promotionList]).
     ///
     /// @param build  The build.
-    /// @param listed The layout, as a nested list of folders, with its notes.
+    /// @param listed The layout, as a tree of folders in a code block, with its notes and links.
     /// @return The layout, as Markdown, after a sentence saying what promoting does (so the form's title heads it).
     static String layoutShown(final String build, final String listed) {
         return "Promoting build '" + build + "' moves its documents into the folders below and creates its processing "
@@ -62,7 +61,7 @@ class PromotionReview {
     /// tidy-up) isn't listed again under it.
     ///
     /// @param build   The build.
-    /// @param listed  The layout, as a nested list of folders, with its notes.
+    /// @param listed  The layout, as a tree of folders in a code block, with its notes and links.
     /// @param details The approval's details, by label, e.g. `what each pipeline will process`: a list or a line each.
     /// @return The layout and the sections, as Markdown.
     static String layoutShown(final String build, final String listed, final Map<String, Object> details) {

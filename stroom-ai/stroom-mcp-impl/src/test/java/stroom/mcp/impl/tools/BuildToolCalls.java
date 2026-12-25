@@ -278,7 +278,7 @@ final class BuildToolCalls {
                 // A section of its own (`#### Label`), its values listed under it (`- value`).
                 final Matcher section = SECTION.matcher(line);
                 if (section.matches() && section.group(1).startsWith(LAYOUT_SECTION)) {
-                    // The layout, a nested list of folders, is no detail of the form: as a code block was.
+                    // The layout, a tree of folders in a code block, is no detail of the form.
                     if (listing != null) {
                         details.put(listing, String.join(", ", listed));
                         listed.clear();

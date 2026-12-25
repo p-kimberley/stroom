@@ -4864,8 +4864,8 @@ flowchart LR
   their type was given, so with the feed's folder known they are placed without destinations. Documentation of a
   production pipeline or index (an in-place change's) goes beside it. Anything unplaced is refused, all named together
   (seen in testing). `keep` leaves a document in the workspace.
-* **One call where forms can be shown** (decided by the user 2026-12-22). The layout as a nested list (2026-12-24: no
-  longer a tree in a code block), and the approval's details are shown right above the approval form in the same call; the form is bound to the layout's
+* **One call where forms can be shown** (decided by the user 2026-12-22). The layout as a tree in a code block with its
+  folders linked under it, and the approval's details are shown right above the approval form in the same call; the form is bound to the layout's
   digest, which it doesn't show (`Consent.Request.boundTo`: the id meant nothing to the user). The Unknown-records
   and index-template forms are bound the same way. Without forms, two rounds: `needs_review` returns the layout with a
   `review_id`. `reviewed=true`, or an id from another layout, gets the review again (seen in testing:
@@ -9528,6 +9528,7 @@ behaviour; the settled ones are listed here with the section that records them.
 
 | Date | Decision | Section |
 | --- | --- | --- |
+| 2026-12-25 | The promotion layout (proposed, before approval and after) is a tree in a code block again, as before 2026-12-24 (decided by the user, from the chat 267 promotion review): the nested Markdown list, indented two spaces a level, rendered its levels wrongly in Stroom AI's chat, and the tree was easier to read. As a code block can't link, a `Folders:` line after it links each folder holding documents, or for one not made yet the nearest folder above it that exists. | Promotion |
 | 2026-12-25 | A change of an event type's `event_detail` drops the placements the new element has no place for, said in `placements_dropped` (`CatalogueProposals.withoutStalePlacements`, a removal added to the change for each), unless the change gives or removes that path itself. Kept over the change, an Update's `After/Group/Name` refused a change to Authorise; the agent's removal of a second path never placed refused the change again, and after four sends it asked the user how to place what the refusal had already said. A placement the new element also holds is kept. | Catalogue |
 | 2026-12-25 | The build plan's `unmapped` step says to show `unmapped_fields` as one table and ask once which to map, in one question for all of them, rather than "ask the user about each field": the step has no form of its own, so the agent asks, and asked about each it puts one question a field in its form. | Builds |
 | 2026-12-25 | The note on a time with no zone (`DraftMapping.NO_ZONE`) says the zone is asked in `draft_translation_mapping`'s own form and not to ask the user it, as the long values note does: told only that the zone was the user's to say, the agent could ask it in a form of its own before the draft. | Translation |

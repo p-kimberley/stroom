@@ -658,7 +658,7 @@ class PromoteBuildTool extends AbstractBuiltInTool {
         // (otherwise the locations the user chose, given again keyed by role, change "as the user chose" to "as given",
         // and the review id with it).
         final String tree = laidOut + PromotionTidyUp.layoutNote(plan, testFeeds, tidy, true);
-        // As the user is shown it, above the approval: a nested list, each folder already there linked.
+        // As the user is shown it, above the approval: a tree in a code block, then each folder already there linked.
         final String listed = layout.promotionList(plan, creating, tidy.documents(), path -> existingFolderLink(
                 context, path)) + warningsNote + PromotionTidyUp.layoutNote(plan, testFeeds, tidy, true);
         final String bound = promotionTree + PromotionRoleRoots.rootsBound(roots) + warningsNote
@@ -2394,8 +2394,8 @@ class PromoteBuildTool extends AbstractBuiltInTool {
         return result;
     }
 
-    // The promotion as the user sees it once done: where the build's documents went, as a nested list with each
-    // folder linked, what the tidy-up did, each document updated in place linked, then what to do next.
+    // The promotion as the user sees it once done: where the build's documents went, as a tree in a code block with
+    // each folder linked under it, what the tidy-up did, each document updated in place linked, then what to do next.
     private static String promotedShown(final String build,
                                         final String layoutSaid,
                                         final List<String> updated,

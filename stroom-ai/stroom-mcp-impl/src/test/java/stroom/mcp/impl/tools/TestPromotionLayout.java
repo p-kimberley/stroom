@@ -203,7 +203,7 @@ class TestPromotionLayout {
     }
 
     @Test
-    void theLayoutShownIsANestedListOfLinkedFoldersEachDocumentWithItsKind() {
+    void theLayoutShownIsATreeInACodeBlockEachDocumentWithItsKindThenItsFoldersLinked() {
         world.add(PipelineDoc.TYPE, "ACME-V1.0-Events", world.folder("System/Feeds/Events/Acme").uuid, "prod");
         final PromotionLayout.Step gone = step(FeedDoc.TYPE, "ACME-GONE", PromotionLayout.KEEP,
                 "left in the workspace");
@@ -219,15 +219,18 @@ class TestPromotionLayout {
                         ? null
                         : "?open=" + path);
 
-        // The chain of folders each holding one folder merged into one item; a folder not made yet not linked.
-        assertThat(list).isEqualTo("- **[System/Feeds/Events/Acme](?open=System/Feeds/Events/Acme)**\n"
-                                   + "  - **V1.1** (new)\n"
-                                   + "    - ACME-V1.1-Events (translation pipeline)\n"
-                                   + "    - ACME-V1.1-Events (translation XSLT)\n"
-                                   + "  - ACME-V1.0-Events (pipeline, updated from its working copy, backed up "
-                                   + "first)\n\n"
-                                   + "Left in the workspace: feed ACME-MCP-TEST.")
-                .doesNotContain("ACME-GONE", "├──");
+        // A folder not made yet linked by the nearest folder above it that is there, each link once.
+        assertThat(list).isEqualTo("```\n"
+                                   + "System/Feeds/Events/Acme/\n"
+                                   + "├── V1.1/  (new)\n"
+                                   + "│   ├── ACME-V1.1-Events (translation pipeline)\n"
+                                   + "│   └── ACME-V1.1-Events (translation XSLT)\n"
+                                   + "└── ACME-V1.0-Events (pipeline, updated from its working copy, backed up "
+                                   + "first)\n"
+                                   + "```\n\n"
+                                   + "Left in the workspace: feed ACME-MCP-TEST.\n\n"
+                                   + "Folders: [System/Feeds/Events/Acme](?open=System/Feeds/Events/Acme)")
+                .doesNotContain("ACME-GONE", "- **");
     }
 
     @Test

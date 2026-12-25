@@ -4804,7 +4804,7 @@ review as any build does.
 
 Promotes a build out of the workspace. Where forms can be shown, in one call: it works out the whole layout and shows
 it (`PromotionReview.layoutShown`: a lead sentence, then `#### Where the build's documents will go`, the layout as the
-same nested Markdown list the result uses, `PromotionLayout.promotionList`, folders that exist linked) with the approval's
+same tree in a code block the result uses, `PromotionLayout.promotionList`, then a link to each folder holding documents, or the nearest folder above it that exists) with the approval's
 details (build, document count, folders, the folder for each kind of document, warnings (among them each promoted Documentation doc whose
 text still names one of the build's test feeds, `BuildTestFeeds.named`: production won't have that feed),
 what each pipeline will process, inheritance, pipeline
@@ -5080,11 +5080,10 @@ streams.
   to see as they are, so Stroom AI's chat gives the result whole up to 64,000 characters, not
   stubbed without `table` or `tidied_up` and read from the saved file), `build`,
   `table` (shown to the user as it is: `### Promoted: build '...'`; `#### Where the build's documents went`, the
-  layout as a nested Markdown list (`PromotionLayout.promotionList`: each folder in bold, linked where it exists, a
-  chain of folders each holding one folder merged into one item, e.g. `Events/V1.0`, new ones marked `(new)`, each
-  document as `<name> (<kind>)`, e.g. `ACME-V1.0-Events (translation pipeline)`; never a tree drawn in a code block,
-  which a screen reader reads as noise), then what is updated from working copies, left in the workspace or not
-  promoted, as sentences; the tidy-up in the past tense (`PromotionTidyUp.tidiedShown`: `#### Test data removed`, and
+  layout as a tree of folders in a code block (`PromotionLayout.promotionList`: new folders marked `(new)`, each
+  document as `<name> (<kind>)`, e.g. `ACME-V1.0-Events (translation pipeline)`), then what is updated from working
+  copies, left in the workspace or not promoted, as sentences, then `Folders:` linking each folder holding documents
+  (or, for one not made, the nearest folder above it that exists: a code block can't link); the tidy-up in the past tense (`PromotionTidyUp.tidiedShown`: `#### Test data removed`, and
   `#### Test data not removed, left in the workspace` with each failure or skip and why), or `#### Test data kept`
   when the user unticked it (`PromotionTidyUp.keptShown`: each item by what it is and where it is, a new feed's
   samples on the promoted feed, the build's test filters and the streams they made on their pipeline, the rest in the

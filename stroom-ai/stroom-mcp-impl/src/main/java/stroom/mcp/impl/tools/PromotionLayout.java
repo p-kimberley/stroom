@@ -33,6 +33,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
@@ -526,31 +527,7 @@ class PromotionLayout {
             final Map<String, Object> holder = node;
             items.stream().sorted().forEach(item -> holder.put(item, null));
         });
-        final List<String> lines = new ArrayList<>();
-        // From the deepest folder all destinations share, so the tree starts where they part.
-        String root = "";
-        Map<String, Object> node = tree;
-        while (node.size() == 1 && onlyValue(node) instanceof final Map<?, ?> only && only.size() == 1
-               && onlyValue(only) instanceof Map) {
-            final String key = node.keySet().iterator().next();
-            root += key;
-            node = folder(node.get(key));
-        }
-        final String first = node.size() == 1
-                ? node.keySet().iterator().next()
-                : null;
-        if (first != null && node.get(first) instanceof Map) {
-            lines.add(root + first + (creating.contains(stripSlashes(root + first))
-                    ? "  (new)"
-                    : ""));
-            walk(folder(node.get(first)), "", root + first, creating, lines);
-        } else {
-            lines.add(root.isEmpty()
-                    ? "/"
-                    : root);
-            walk(node, "", root, creating, lines);
-        }
-        String out = String.join("\n", lines);
+        String out = drawn(tree, creating);
         if (!written.isEmpty()) {
             out += "\n\nUpdated from working copies: " + String.join(", ", written);
         }
@@ -563,11 +540,10 @@ class PromotionLayout {
         return out;
     }
 
-    /// The layout as the user is shown it: a nested Markdown list of the destination folders, each folder in bold (a
-    /// link that opens it where it exists), a chain of folders holding only one folder each merged into one item
-    /// (`Events/V1.0`), and each document named with its kind in words (`ACME-V1.0-Events (translation pipeline)`).
-    /// Screen readers announce the list's levels, where a tree drawn with box-drawing characters reads as noise. Then
-    /// what is updated in place, left in the workspace, or not promoted, as sentences.
+    /// The layout as the user is shown it: the destination folders as a tree in a code block (new folders marked),
+    /// each document named with its kind in words (`ACME-V1.0-Events (translation pipeline)`); then what is updated
+    /// in place, left in the workspace, or not promoted, as sentences; then a link to each folder holding documents
+    /// that is already there, as the code block can't link them.
     ///
     /// @param plan       The promotion's steps.
     /// @param creating   The folders to create.
@@ -623,9 +599,7 @@ class PromotionLayout {
             final Map<String, Object> holder = node;
             items.stream().sorted(String.CASE_INSENSITIVE_ORDER).forEach(item -> holder.put(item, null));
         });
-        final List<String> lines = new ArrayList<>();
-        listed(tree, "", 0, creating, folderLink, lines);
-        final List<String> out = new ArrayList<>(List.of(String.join("\n", lines)));
+        final List<String> out = new ArrayList<>(List.of("```\n" + drawn(tree, creating) + "\n```"));
         if (!written.isEmpty()) {
             out.add("Updated from working copies: " + String.join(", ", written) + ".");
         }
@@ -635,41 +609,64 @@ class PromotionLayout {
         if (!unused.isEmpty()) {
             out.add("Not promoted, left in the build as nothing uses them: " + String.join(", ", unused) + ".");
         }
+        // Each folder holding documents linked, a code block being unable to link them; one not made yet by the
+        // nearest folder above it that is there.
+        final Map<String, String> linked = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        placed.keySet().forEach(folder -> nearestLinked(stripSlashes(folder), folderLink)
+                .ifPresent(found -> linked.put(found.getKey(), found.getValue())));
+        final List<String> links = linked.entrySet().stream()
+                .map(entry -> "[" + entry.getKey() + "](" + entry.getValue() + ")")
+                .toList();
+        if (!links.isEmpty()) {
+            out.add("Folders: " + String.join(", ", links));
+        }
         return String.join("\n\n", out);
     }
 
-    // The folders and documents of a node of the layout, as nested list items: a chain of folders each holding only
-    // one folder merged into one item.
-    private static void listed(final Map<String, Object> node,
-                               final String path,
-                               final int depth,
-                               final List<String> creating,
-                               final Function<String, String> folderLink,
-                               final List<String> lines) {
-        final String indent = "  ".repeat(depth);
-        for (final Map.Entry<String, Object> entry : node.entrySet()) {
-            if (!(entry.getValue() instanceof Map<?, ?>)) {
-                lines.add(indent + "- " + entry.getKey());
-                continue;
+    // The folder itself with its link, else the nearest folder above it that has one; empty for none.
+    private static Optional<Map.Entry<String, String>> nearestLinked(final String folder,
+                                                                     final Function<String, String> folderLink) {
+        String path = folder;
+        while (!NullSafe.isBlankString(path)) {
+            final String link = folderLink.apply(path);
+            if (!NullSafe.isBlankString(link)) {
+                return Optional.of(Map.entry(path, link));
             }
-            String merged = stripSlashes(entry.getKey());
-            String here = path + entry.getKey();
-            Map<String, Object> child = folder(entry.getValue());
-            while (child.size() == 1 && onlyValue(child) instanceof Map) {
-                final String key = child.keySet().iterator().next();
-                merged += "/" + stripSlashes(key);
-                here += key;
-                child = folder(child.get(key));
-            }
-            final String at = stripSlashes(here);
-            final String link = folderLink.apply(at);
-            lines.add(indent + "- **" + (NullSafe.isBlankString(link)
-                    ? merged
-                    : "[" + merged + "](" + link + ")") + "**" + (creating.contains(at)
-                    ? " (new)"
-                    : ""));
-            listed(child, here, depth + 1, creating, folderLink, lines);
+            final int slash = path.lastIndexOf('/');
+            path = slash < 0
+                    ? null
+                    : path.substring(0, slash);
         }
+        return Optional.empty();
+    }
+
+    // The layout's folders and documents as a tree drawn with box-drawing characters, from the deepest folder all
+    // destinations share (so the tree starts where they part), new folders marked.
+    private static String drawn(final Map<String, Object> tree, final List<String> creating) {
+        final List<String> lines = new ArrayList<>();
+        String root = "";
+        Map<String, Object> node = tree;
+        while (node.size() == 1 && onlyValue(node) instanceof final Map<?, ?> only && only.size() == 1
+               && onlyValue(only) instanceof Map) {
+            final String key = node.keySet().iterator().next();
+            root += key;
+            node = folder(node.get(key));
+        }
+        final String first = node.size() == 1
+                ? node.keySet().iterator().next()
+                : null;
+        if (first != null && node.get(first) instanceof Map) {
+            lines.add(root + first + (creating.contains(stripSlashes(root + first))
+                    ? "  (new)"
+                    : ""));
+            walk(folder(node.get(first)), "", root + first, creating, lines);
+        } else {
+            lines.add(root.isEmpty()
+                    ? "/"
+                    : root);
+            walk(node, "", root, creating, lines);
+        }
+        return String.join("\n", lines);
     }
 
     /// @param step A step of the promotion.

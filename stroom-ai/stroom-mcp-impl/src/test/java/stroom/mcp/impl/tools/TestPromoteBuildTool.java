@@ -597,7 +597,8 @@ class TestPromoteBuildTool {
                 shown.get("review_id"))))).startsWith("The user did not agree to: Promote build");
         assertThat(later.forms()).hasSize(1);
         // Bound to the layout shown, its details shown first too.
-        assertThat(user.seen().getLast()).contains("**Custom Indices/Acme/V1.0** (new)");
+        assertThat(user.seen().getLast()).contains("└── Custom Indices/  (new)\n    └── Acme/  (new)\n"
+                                                   + "        └── V1.0/  (new)\n");
     }
 
     @Test
@@ -1641,17 +1642,17 @@ class TestPromoteBuildTool {
         final Map<String, Object> promoted = docs.call(tool, BuildToolCalls.answering(Map.of("value", true)),
                 DocumentationWorld.args(args(destinations, shown.get("review_id"))));
 
-        // The layout as a nested list, the folder linked and each document named with its kind: no tree drawn in a
-        // code block, which a screen reader reads as noise.
+        // The layout as a tree in a code block, each document named with its kind, then its folder linked.
         assertThat(String.valueOf(promoted.get("table"))).contains("#### Where the build's documents went\n\n"
-                                                                   + "- **[System/Feeds/Acme](?action=open-doc&"
-                                                                   + "docType=Folder&docUuid=folder-2)**\n"
-                                                                   + "  - ACME notes (documentation, updated from its "
+                                                                   + "```\nSystem/Feeds/Acme/\n"
+                                                                   + "├── ACME notes (documentation, updated from its "
                                                                    + "working copy, backed up first)\n"
-                                                                   + "  - ACME-Events (documentation)\n"
-                                                                   + "  - ACME-Events (pipeline)")
+                                                                   + "├── ACME-Events (documentation)\n"
+                                                                   + "└── ACME-Events (pipeline)\n```\n\n"
+                                                                   + "Folders: [System/Feeds/Acme](?action=open-doc&"
+                                                                   + "docType=Folder&docUuid=folder-2)")
                 .contains("#### Updated in place\n\n- [documentation ACME notes](")
-                .doesNotContain("```", "├──", "#### Folders");
+                .doesNotContain("- **[", "#### Folders");
         assertThat(promoted.get("promoted")).asList().contains(
                 "recorded the build's changes as version 1 of documentation 'ACME-Events'",
                 "wrote Documentation 'ACME notes' back over 'ACME notes' (backup kept)",
@@ -1673,7 +1674,7 @@ class TestPromoteBuildTool {
         });
         assertThat(world.guard().buildFolder(BUILD, false)).isEmpty();
         // Each folder and each document updated in place a plain link, under the layout.
-        assertThat(String.valueOf(promoted.get("table"))).contains("- **[System/Feeds/Acme](")
+        assertThat(String.valueOf(promoted.get("table"))).contains("Folders: [System/Feeds/Acme](")
                 .contains("#### Updated in place\n\n- [documentation ACME notes](");
         // Over /mcp, whose sessions are no evidence, no standing instructions are offered.
         assertThat(promoted).doesNotContainKey("standing_instructions");
@@ -1857,9 +1858,8 @@ class TestPromoteBuildTool {
         // folders and the tidy-up not listed again under it.
         assertThat(user.forms().getLast().get("details")).isEqualTo(Map.of());
         assertThat(user.seen().getLast())
-                .contains("#### Where the build's documents will go\n\n- **[System/Feeds/Acme](")
+                .contains("#### Where the build's documents will go\n\n```\nSystem/Feeds/Acme/\n", "Folders: [System/Feeds/Acme](")
                 .contains("Tidy-up after promotion (you can untick it in the approval):")
-                .doesNotContain("```")
                 .doesNotContain("as listed in the chat", "as shown in the chat");
         final Map<String, Object> fields = asMap(user.schemas().getLast().get("properties"));
         assertThat(asMap(fields.get(PromotionTidyUp.TIDY_UP))).containsEntry("type", "boolean")
@@ -1891,7 +1891,7 @@ class TestPromoteBuildTool {
         // Shown as the tool gives it: each folder's link after the layout's code block, never in it.
         assertThat(String.valueOf(promoted.get("hint"))).contains("Show the user the table exactly as it is");
         assertThat(String.valueOf(promoted.get("table"))).containsSubsequence("#### Where the build's documents went",
-                "- **[System/Feeds/Acme](", "#### Test data removed").doesNotContain("```");
+                "```\nSystem/Feeds/Acme/\n", "```", "Folders: [System/Feeds/Acme](", "#### Test data removed");
         // Its layout and tidy-up are for the user to see as they are: content to show, which Stroom AI's chat gives
         // its model whole, not in a stub (stubbed, without layout or tidied_up, the agent reads the saved result
         // again).
@@ -2383,7 +2383,7 @@ class TestPromoteBuildTool {
 
         // The layout and its approval's details shown above the approval, in the same call.
         assertThat(user.chat()).anySatisfy(line -> assertThat(line)
-                .contains("**System/Feeds/Acme-B/Events/V1.0** (new)"));
+                .contains("System/Feeds/Acme-B/Events/V1.0/  (new)\n"));
         final String question = "Build 'bb' is for feeds in different folders (shown above). Where do the documents "
                                 + "they share go: the first feed's folder, or another folder you name?";
         assertThat(user.chat()).startsWith("table: The folders of build 'bb''s feeds:\n\n| Feed | Folder |\n|---|---|"
@@ -2696,14 +2696,14 @@ class TestPromoteBuildTool {
         assertThat(promoted).doesNotContainKey("review_id").containsKey("promoted").containsKey("tidied_up");
         assertThat(user.shown()).singleElement().asString().startsWith("Promote build '" + BUILD + "'")
                 .doesNotContain("as shown in the chat", "as listed in the chat");
-        // The layout as a list, then the details, every tidy-up item listed, right above the form.
+        // The layout as a tree, then the details, every tidy-up item listed, right above the form.
         assertThat(user.chat()).hasSize(2);
         assertThat(user.chat().getFirst()).startsWith("table: ### Promote the build\n\nPromoting build '" + BUILD
                                                       + "' moves its documents")
-                .contains("#### Where the build's documents will go\n\n- **[System/Feeds/Acme](",
+                .contains("#### Where the build's documents will go\n\n```\nSystem/Feeds/Acme/\n", "Folders: [System/Feeds/Acme](",
                         "Test feed 'ACME-MCP-TEST':", "Test index 'ACME-INDEX-MCP-TEST':")
-                // Each once: in the layout, not listed again under it; no tree drawn in a code block.
-                .doesNotContain("#### Tidy-up", "```")
+                // Each once: in the layout, not listed again under it.
+                .doesNotContain("#### Tidy-up")
                 .doesNotContain("as shown in the chat", "as listed in the chat");
         assertThat(user.chat()).last().asString().startsWith("form: Promote build '" + BUILD + "'");
     }
@@ -2747,8 +2747,7 @@ class TestPromoteBuildTool {
 
         assertThat(stopped).containsEntry("status", "needs_showing").doesNotContainKey("review_id");
         assertThat(String.valueOf(stopped.get("table"))).startsWith("### Promote the build\n\n")
-                .contains("- **[System/Feeds/Acme](", "Test feed 'ACME-MCP-TEST':")
-                .doesNotContain("```");
+                .contains("```\nSystem/Feeds/Acme/\n", "Folders: [System/Feeds/Acme](", "Test feed 'ACME-MCP-TEST':");
         assertThat(user.shown()).isEmpty();
         Mockito.verify(metaService, Mockito.never()).updateStatus(any(FindMetaCriteria.class), any(), any());
 

@@ -22,13 +22,17 @@ import stroom.ai.api.ElasticIndexPresence.State;
 import stroom.ai.api.ElasticIndexTemplates;
 import stroom.ai.impl.tools.ToolCallContext;
 import stroom.ai.impl.tools.ToolName;
+import stroom.ai.impl.tools.ToolRefusal;
 import stroom.ai.impl.tools.ToolResult;
+import stroom.ai.impl.tools.indexing.FieldPlan;
+import stroom.ai.impl.tools.indexing.PlannedField;
 import stroom.ai.impl.tools.indexing.TemplateMappings;
 import stroom.ai.impl.tools.query.IndexSearches;
 import stroom.ai.impl.tools.query.IndexSearches.Found;
 import stroom.ai.impl.tools.query.IndexSearches.Probe;
 import stroom.ai.impl.tools.sample.ToolJson;
 import stroom.ai.impl.tools.streams.StreamReader.Fetched;
+import stroom.ai.impl.tools.streams.StreamReader.Records;
 import stroom.dashboard.shared.DashboardDoc;
 import stroom.dashboard.shared.TableComponentSettings;
 import stroom.docref.DocRef;
@@ -515,5 +519,99 @@ class TestVerifyIndexTool {
         assertThat(refused.text()).contains("These searches would give a misleading answer")
                 .contains("use EQUALS 'al*'");
         assertThat(world.world.created).isEmpty();
+    }
+
+    @Test
+    void withAPlanKeptStroomCountsTheDocumentsExpectedAndIgnoresADifferentCountGiven() {
+        // The agent gave the 500 events check_events read for streams of more records: taken as the truth, the
+        // build went off chasing documents that were never missing.
+        onCluster();
+        final VerifyIndexTool planned = withPlanKept();
+        Mockito.when(world.processing.feeds.streamReader.readRecords(anyLong(), anyLong(), anyInt(),
+                        Mockito.nullable(String.class), anyInt()))
+                .thenReturn(new Records(List.of(event("alice"), event("alice"), event("bob")), new Fetched("ACME",
+                        "Events", "", true, 3L, List.of(), List.of())));
+
+        final Map<String, Object> verified = callWith(planned, args(", \"pipeline_uuid\": \"p1\"")
+                .replace("\"expected_documents\": 3", "\"expected_documents\": 500"), agreeing());
+
+        assertThat(String.valueOf(verified.get("expected_documents")))
+                .startsWith("counted from the Events: stream 6 3 (3 in all)")
+                .contains("The expected_documents given (500) differed and was ignored");
+        final Map<?, ?> documents = (Map<?, ?>) ((List<?>) verified.get("checks")).getFirst();
+        assertThat(documents.get("expected")).isEqualTo(3);
+        // As many found as Stroom counted (the hit's trace fails here, stepping being off).
+        assertThat(documents.get("returned")).isEqualTo(3);
+    }
+
+    @Test
+    void withAPlanKeptNoCountNeedBeGiven() {
+        onCluster();
+        final VerifyIndexTool planned = withPlanKept();
+        Mockito.when(world.processing.feeds.streamReader.readRecords(anyLong(), anyLong(), anyInt(),
+                        Mockito.nullable(String.class), anyInt()))
+                .thenReturn(new Records(List.of(event("alice"), event("alice"), event("bob")), new Fetched("ACME",
+                        "Events", "", true, 3L, List.of(), List.of())));
+
+        final Map<String, Object> verified = callWith(planned, args(", \"pipeline_uuid\": \"p1\"")
+                .replace("\"expected_documents\": 3, ", ""), agreeing());
+
+        assertThat(String.valueOf(verified.get("expected_documents"))).isEqualTo("counted from the Events: stream 6 "
+                                                                                 + "3 (3 in all)");
+        assertThat(((Map<?, ?>) ((List<?>) verified.get("checks")).getFirst()).get("returned")).isEqualTo(3);
+    }
+
+    @Test
+    void withNoPlanKeptTheCountMustStillBeGiven() {
+        onCluster();
+
+        final ToolResult refused = ShownFirst.execute(tool, BuildToolCalls.call(ToolName.VERIFY_INDEX.id(),
+                args("").replace("\"expected_documents\": 3, ", "")), agreeing());
+
+        assertThat(refused.isError()).isTrue();
+        assertThat(refused.text()).startsWith("Give expected_documents: the Events records in those streams. No "
+                                              + "plan is kept with the indexing XSLT");
+        assertThat(world.world.created).isEmpty();
+        // Given, it is used as given.
+        assertThat(String.valueOf(call(args(""), agreeing()).get("expected_documents"))).isEqualTo("given: 3");
+    }
+
+    @Test
+    void theCountIsNoLongerARequiredArgument() {
+        assertThat(tool.definition().parameters().required()).doesNotContain(VerifyIndexTool.EXPECTED_ARG)
+                .contains("stream_ids");
+    }
+
+    // verify_index with a plan kept for p1, its stepping refused so no hit is traced.
+    private VerifyIndexTool withPlanKept() {
+        final FieldPlan plan = FieldPlan.of("elasticsearch", "ecs-acme-v1", "@timestamp", List.of(
+                PlannedField.of("@timestamp", "date", "EventTime/TimeCreated"),
+                PlannedField.of("user.name", "keyword", "EventSource/User/Id"))).withConvention("ecs", List.of());
+        final IndexPlans plans = Mockito.spy(world.plans);
+        Mockito.doReturn(Optional.of(plan)).when(plans).kept("p1");
+        final PipelineStepping stepping = Mockito.mock(PipelineStepping.class);
+        Mockito.doThrow(new ToolRefusal("stepping is off here")).when(stepping).checkCanStep();
+        return new VerifyIndexTool(
+                new IndexChecks(indexSearches, stepping, world.processing.feeds.streamReader, world.memory,
+                        world.processing.agreements, wait -> {
+                }),
+                world.indexFields, indexSearches, plans, world.world.documentAccess, world.world.guard(),
+                world.processing.feeds.consent, world.processing.feeds.plan, world.world.records(),
+                world.world.pipelineShapes, new EventsExpectations(world.processing.feeds.streamReader));
+    }
+
+    private static String event(final String user) {
+        return "<Events xmlns=\"event-logging:3\"><Event><EventTime><TimeCreated>2026-10-11T08:00:00.000Z"
+               + "</TimeCreated></EventTime><EventSource><User><Id>" + user + "</Id></User></EventSource>"
+               + "</Event></Events>";
+    }
+
+    private static Map<String, Object> callWith(final VerifyIndexTool verifier,
+                                                final String arguments,
+                                                final ToolCallContext context) {
+        final ToolResult result = ShownFirst.execute(verifier, BuildToolCalls.call(ToolName.VERIFY_INDEX.id(),
+                arguments), context);
+        assertThat(result.isError()).as(result.text()).isFalse();
+        return BuildToolCalls.json(result.text());
     }
 }

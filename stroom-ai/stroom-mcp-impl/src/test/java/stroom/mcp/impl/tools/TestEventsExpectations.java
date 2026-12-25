@@ -87,7 +87,7 @@ class TestEventsExpectations {
         assertThat(sample.expect("user.name", "NOT_EQUALS", "alice").count()).isEqualTo(1L);
         assertThat(sample.expect("user.name", "IN", "alice, bob").count()).isEqualTo(3L);
         assertThat(sample.expect("user.name", "EQUALS", "alice").source()).isEqualTo("EventSource/User/Id");
-        assertThat(sample.said()).isEqualTo("stream 6 (3 events indexed)");
+        assertThat(sample.said()).isEqualTo("stream 6 (3 events read)");
     }
 
     @Test
@@ -152,7 +152,7 @@ class TestEventsExpectations {
 
         final EventsExpectations.Sample sample = expectations.read(plan(), List.of(7L, 8L));
 
-        assertThat(sample.said()).isEqualTo("stream 7's events 1 to 1,000 and stream 8 (1,002 events indexed)");
+        assertThat(sample.said()).isEqualTo("stream 7's events 1 to 1,000 and stream 8 (1,002 events read)");
         assertThat(sample.scope().toString()).contains("StreamId = 7").contains("EventId <= 1000")
                 .contains("StreamId = 8");
     }
@@ -236,5 +236,68 @@ class TestEventsExpectations {
             assertThat(finding.get("field")).isEqualTo("@timestamp");
             assertThat(finding.get("required")).isEqualTo(true);
         });
+    }
+
+    @Test
+    void theDocumentsExpectedAreCountedFromTheEventsReadWholeOrTheirRecords() {
+        // Stream 6 read whole; stream 7 longer than read, so its records as Stroom's data viewer counts them.
+        stream(6L, 3L, List.of(event("alice", "Send"), event("bob", "Send"), event("carol", "Send")));
+        stream(7L, 5_000L, List.of(event("alice", "Send"), event("bob", "Send")));
+
+        final EventsExpectations.Sample sample = expectations.read(plan(), List.of(6L, 7L));
+        final EventsExpectations.ExpectedDocuments expected = sample.expectedDocuments(List.of(6L, 7L),
+                Map.of(6L, 3L, 7L, 5_000L));
+
+        assertThat(expected.total()).isEqualTo(5_003L);
+        assertThat(expected.said()).isEqualTo("counted from the Events: stream 6 3, stream 7 5,000 (5,003 in all)");
+    }
+
+    @Test
+    void dropWhenIsLeftOutOfTheDocumentsExpectedWhereEveryEventIsRead() {
+        stream(6L, 3L, List.of(typed("4688", "Send"), typed("4104", "Send"), typed("4104", null)));
+
+        final EventsExpectations.Sample sample = expectations.read(dropping(), List.of(6L));
+        final EventsExpectations.ExpectedDocuments expected = sample.expectedDocuments(List.of(6L),
+                Map.of(6L, 3L));
+
+        assertThat(expected.total()).isEqualTo(1L);
+        assertThat(expected.said()).endsWith("(1 in all, the events drop_when leaves out not counted)");
+    }
+
+    @Test
+    void dropWhenOverAStreamLongerThanReadLeavesTheDocumentsExpectedUnknown() {
+        // drop_when can't be applied to events never read: the count is unproven, not a failure.
+        stream(6L, 3L, List.of(typed("4688", "Send"), typed("4104", "Send"), typed("4104", null)));
+        stream(7L, 5_000L, List.of(typed("4688", "Send")));
+
+        final EventsExpectations.Sample sample = expectations.read(dropping(), List.of(6L, 7L));
+        final EventsExpectations.ExpectedDocuments expected = sample.expectedDocuments(List.of(6L, 7L),
+                Map.of(6L, 3L, 7L, 5_000L));
+
+        assertThat(expected.total()).isNull();
+        assertThat(expected.said()).startsWith("not counted from the Events: stream 7 (longer than the events read, "
+                                               + "and drop_when can't be applied to the rest unread)")
+                .contains("doesn't count towards passing");
+    }
+
+    @Test
+    void aStreamWhoseCountIsntKnownLeavesTheDocumentsExpectedUnknown() {
+        stream(7L, 5_000L, List.of(event("alice", "Send")));
+        final Map<Long, Long> sizes = new java.util.HashMap<>();
+        sizes.put(7L, null);
+
+        final EventsExpectations.ExpectedDocuments expected = expectations.read(plan(), List.of(7L))
+                .expectedDocuments(List.of(7L), sizes);
+
+        assertThat(expected.total()).isNull();
+        assertThat(expected.said()).contains("stream 7 (its count of events isn't known)");
+    }
+
+    // The plan, leaving out events of TypeId 4104.
+    private static FieldPlan dropping() {
+        final FieldPlan plan = plan();
+        return new FieldPlan(plan.backend(), plan.indexName(), plan.timeField(), plan.fields(),
+                List.of("EventDetail/TypeId = '4104'"), null, List.of(), List.of(), true, "ecs", List.of(), null,
+                Map.of());
     }
 }

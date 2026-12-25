@@ -238,6 +238,14 @@ class EventsExpectations {
 
     }
 
+    /// The documents the index must hold for the streams verified, counted from the Events.
+    ///
+    /// @param total The documents, or null when they can't be counted.
+    /// @param said  Where the count came from, or why there is none, for the user.
+    record ExpectedDocuments(Long total, String said) {
+
+    }
+
     /// A count of what a search must find, from the Events.
     ///
     /// @param count  The documents it must find, or null when it can't be counted from the Events.
@@ -262,6 +270,65 @@ class EventsExpectations {
         /// @return The events read that the index holds (drop_when's left out).
         int indexed() {
             return parts.stream().mapToInt(part -> part.values().indexed()).sum();
+        }
+
+        /// The documents the streams' events make in the index, counted from the Events rather than asserted: a
+        /// stream read whole gives the events its plan's XSLT indexes (drop_when's left out); a longer one, without
+        /// drop_when, its events as Stroom's data viewer counts them. A longer one with drop_when can't be counted
+        /// without reading every event, so the count is then unproven, never a failure.
+        ///
+        /// @param streamIds The Events streams verified.
+        /// @param sizes     Each stream's events ([IndexChecks#streamEvents]), null for one not known.
+        /// @return The count, or why it isn't known.
+        ExpectedDocuments expectedDocuments(final List<Long> streamIds, final Map<Long, Long> sizes) {
+            final Map<Long, Part> byStream = new LinkedHashMap<>();
+            parts.forEach(part -> byStream.put(part.streamId(), part));
+            final boolean drops = !plan.dropWhen().isEmpty();
+            final List<String> each = new ArrayList<>();
+            final List<String> unknown = new ArrayList<>();
+            long total = 0;
+            for (final long streamId : streamIds) {
+                final Part part = byStream.get(streamId);
+                final Long size = sizes.get(streamId);
+                if (part != null && part.values().unreadable() != null) {
+                    unknown.add("stream " + streamId + " (the plan's " + part.values().unreadable() + ")");
+                } else if (part != null && part.whole()) {
+                    total += part.values().indexed();
+                    each.add("stream " + streamId + " " + ToolText.thousands(part.values().indexed()));
+                } else if (drops) {
+                    unknown.add("stream " + streamId + " (longer than the events read, and drop_when can't be "
+                                + "applied to the rest unread)");
+                } else if (part == null && unreadWhy(streamId) != null) {
+                    // Not read for a reason that leaves its records' events unknown (several events a record, or a
+                    // read that failed), unlike one past the events read in all.
+                    unknown.add(unreadWhy(streamId));
+                } else if (size == null) {
+                    unknown.add("stream " + streamId + " (its count of events isn't known)");
+                } else {
+                    total += size;
+                    each.add("stream " + streamId + " " + ToolText.thousands(size));
+                }
+            }
+            if (!unknown.isEmpty()) {
+                return new ExpectedDocuments(null, "not counted from the Events: " + String.join("; ", unknown)
+                                                   + ". The documents are counted, but the count doesn't count "
+                                                   + "towards passing.");
+            }
+            return new ExpectedDocuments(total, "counted from the Events: " + String.join(", ", each) + " ("
+                                                + ToolText.thousands(total) + " in all"
+                                                + (drops
+                    ? ", the events drop_when leaves out not counted"
+                    : "") + ")");
+        }
+
+        // Why a stream wasn't read, where it says its records' events aren't known; null when it was read, or wasn't
+        // only for being past the events read in all.
+        private String unreadWhy(final long streamId) {
+            return unread.stream()
+                    .filter(why -> why.startsWith(streamId + " (") && !why.contains("events read)"))
+                    .findFirst()
+                    .map(why -> "stream " + why)
+                    .orElse(null);
         }
 
         /// @return The searches' scope: each whole stream by its StreamId, a longer one by its first EventIds.
@@ -291,7 +358,7 @@ class EventsExpectations {
             final String streams = each.size() <= 1
                     ? String.join("", each)
                     : String.join(", ", each.subList(0, each.size() - 1)) + " and " + each.getLast();
-            return streams + " (" + ToolText.thousands(indexed()) + " events indexed)";
+            return streams + " (" + ToolText.thousands(indexed()) + " events read)";
         }
 
         /// @param field     The index's field.

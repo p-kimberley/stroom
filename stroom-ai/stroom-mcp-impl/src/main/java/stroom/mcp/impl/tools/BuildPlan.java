@@ -2294,7 +2294,6 @@ public class BuildPlan {
                         "index_uuid", Objects.requireNonNullElse(index.get("uuid"), "<the index doc uuid>"),
                         "backend", Objects.requireNonNullElse(index.get("backend"), "<lucene or elasticsearch>"),
                         "stream_ids", events,
-                        "expected_documents", "<the Events records in those streams>",
                         // Otherwise the agent may offer the user a name the plan lacks (event.type, where it has
                         // event.code), not the names suggested here, and lose a dozen calls over it.
                         "fields", columns.isEmpty()

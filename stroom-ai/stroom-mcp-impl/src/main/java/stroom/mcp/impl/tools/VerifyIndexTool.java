@@ -75,6 +75,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -280,7 +281,9 @@ class VerifyIndexTool extends AbstractBuiltInTool {
                              + "events: tell the user. Passes when every check returns what it should. A stream "
                              + "of more than 10,000 events is checked by its first and last 1,000 and none past "
                              + "its last, not counted whole; a count Stroom hadn't finished in time is unproven, "
-                             + "not a failure: call again. The dashboard "
+                             + "not a failure: call again. The documents expected are counted from the Events too "
+                             + "(drop_when's left out); where drop_when can't be applied to every event, the "
+                             + "documents check is unproven, not a failure. The dashboard "
                              + "(created once per build, for an index the build made, after the user confirms its "
                              + "columns) has a query on the time field from the sample's earliest event (rounded "
                              + "back to a 30-day boundary) through the end of today, a table of the user's fields "
@@ -294,7 +297,9 @@ class VerifyIndexTool extends AbstractBuiltInTool {
                         .addStringProperty(INDEX_UUID_ARG, "The index doc that was indexed into.")
                         .addStringProperty(BACKEND_ARG, "lucene or elasticsearch.")
                         .addProperty(STREAM_IDS_ARG, nonEmptyStreamIdsSchema("Events streams that were indexed."))
-                        .addIntegerProperty(EXPECTED_ARG, "Events records in those streams.")
+                        .addIntegerProperty(EXPECTED_ARG, "Leave out where the build's plan is kept with the "
+                                + "indexing XSLT: Stroom counts the documents from the Events. Otherwise the Events "
+                                + "records in those streams.")
                         .addProperty(FIELDS_ARG, stringArraySchema("The dashboard table's columns you suggest: the "
                                                                    + "index's field names (e.g. user.name), not "
                                                                    + "Events paths. Checked against the index and "
@@ -331,7 +336,7 @@ class VerifyIndexTool extends AbstractBuiltInTool {
                                                         + "changed) as the user confirms, and its link returned, "
                                                         + "with no test searches. Nothing is marked verified, so "
                                                         + "promotion still waits for a verification that passes.")
-                        .required(BUILD_ARG, INDEX_UUID_ARG, BACKEND_ARG, STREAM_IDS_ARG, EXPECTED_ARG)
+                        .required(BUILD_ARG, INDEX_UUID_ARG, BACKEND_ARG, STREAM_IDS_ARG)
                         .build())
                 .build();
     }
@@ -379,7 +384,9 @@ class VerifyIndexTool extends AbstractBuiltInTool {
                         throw new ToolRefusal("Nothing verified: " + old);
                     });
         }
-        final long expected = whole(call, EXPECTED_ARG, null, null);
+        final Long givenExpected = ToolArgs.raw(call, EXPECTED_ARG) == null
+                ? null
+                : whole(call, EXPECTED_ARG, null, null);
         final int retries = (int) whole(call, RETRIES_ARG, (long) DEFAULT_RETRIES, (long) MAX_RETRIES);
         final List<Map<String, String>> exact = exact(call);
         final Map<String, Object> timeRange = timeRange(call);
@@ -428,6 +435,15 @@ class VerifyIndexTool extends AbstractBuiltInTool {
                 ? List.of()
                 : indexPlan.leafFields());
         final List<WriteGuard.BuildDoc> contents = guard.folderContents(build);
+        // With a plan kept with the indexing XSLT, Stroom counts the documents expected from the Events itself: a
+        // count given by the agent (e.g. the events check_events read, not the streams' records) is otherwise taken
+        // as the truth, and the build goes off chasing documents that were never missing.
+        final Optional<FieldPlan> keptPlan = keptPlan(contents, pipelineUuid, docType, indexUuid, index.indexName());
+        if (keptPlan.isEmpty() && givenExpected == null) {
+            throw new ToolRefusal("Give " + EXPECTED_ARG + ": the Events records in those streams. No plan is kept "
+                                  + "with the indexing XSLT (pipeline_uuid names the build's indexing pipeline), so "
+                                  + "Stroom can't count them itself.");
+        }
         // The build's index, or one from elsewhere that the build's own indexing pipeline writes to (a new version
         // writing through the existing index doc): the dashboard is the build's, and promoted with it (otherwise a new
         // version's verification leaves no dashboard to promote). A test index is searched through an unsaved
@@ -531,12 +547,21 @@ class VerifyIndexTool extends AbstractBuiltInTool {
                                + "to pass.");
             return result;
         }
-        final Optional<FieldPlan> keptPlan = keptPlan(contents, pipelineUuid, docType, indexUuid, index.indexName());
         final Map<String, Object> searchedResult = PipelineStepping.withinTimeLimit(context, () -> {
             final EventsExpectations.Sample events = keptPlan.map(kept -> expectations.read(kept, streamIds))
                     .orElse(null);
+            final EventsExpectations.ExpectedDocuments counted = events == null
+                    ? null
+                    : events.expectedDocuments(streamIds, checks.streamEvents(streamIds));
+            final long expected = counted == null
+                    ? givenExpected
+                    : Objects.requireNonNullElse(counted.total(), 0L);
+            final String unproven = counted == null || counted.total() != null
+                    ? null
+                    : counted.said();
             final Map<String, Object> found = checks.runTestSearches(context, searchedWith, streamIds, expected,
-                    exact, timeRange, retries, searches, pipelineUuid, events);
+                    exact, timeRange, retries, searches, pipelineUuid, events, unproven);
+            expectedDocumentsSaid(found, counted, givenExpected);
             expectationsSaid(found, events, typed.isEmpty()
                     ? null
                     : typed.keySet());
@@ -785,6 +810,22 @@ class VerifyIndexTool extends AbstractBuiltInTool {
             LOGGER.debug(() -> LogUtil.message("Columns of {} not kept in build {}: {}", indexName, build,
                     e.getMessage()));
         }
+    }
+
+    // Where the documents expected came from: Stroom's count from the Events, and a given one that differs said to be
+    // ignored (so the agent doesn't take the difference for missing documents).
+    private static void expectedDocumentsSaid(final Map<String, Object> found,
+                                              final EventsExpectations.ExpectedDocuments counted,
+                                              final Long givenExpected) {
+        if (counted == null) {
+            found.put("expected_documents", "given: " + ToolText.thousands(givenExpected));
+            return;
+        }
+        final boolean differs = givenExpected != null && !givenExpected.equals(counted.total());
+        found.put("expected_documents", counted.said() + (differs
+                ? ". The " + EXPECTED_ARG + " given (" + ToolText.thousands(givenExpected) + ") differed and was "
+                  + "ignored: leave it out, as Stroom counts it."
+                : ""));
     }
 
     // Where the checks' counts came from, and the core fields most events hold no value for (e.g. event.action empty in

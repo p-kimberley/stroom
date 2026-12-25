@@ -420,7 +420,7 @@ class TestIndexChecks {
         assertThat(alice.get("returned")).isEqualTo(2L);
         assertThat(alice.get("pass")).isEqualTo(true);
         assertThat(String.valueOf(alice.get("expected_from"))).isEqualTo("the Events: EventSource/User/Id, in "
-                                                                         + "stream 6 (3 events indexed)");
+                                                                         + "stream 6 (3 events read)");
         // The count given was wrong, not the index.
         assertThat(String.valueOf(alice.get("assertion"))).startsWith("the expected 5 given was wrong: the Events "
                                                                       + "hold 2.");
@@ -715,6 +715,27 @@ class TestIndexChecks {
         events(Map.of(6L, 3L));
         return checks.runTestSearches(steppingWorld.context(), dashboard(), List.of(6L), 3,
                 List.of(Map.of("field", "user.name", "value", "alice")), null, 0, List.of(), null, sample);
+    }
+
+    @Test
+    void documentsTheEventsCantCountAreCountedButUnprovenNotFailed() {
+        // drop_when over a stream longer than read: Stroom can't say how many documents there should be, so the
+        // documents found are said, and neither pass nor fail the run.
+        answer(probe -> counting(probe)
+                ? found(List.of(Map.of("All", "all", "Count", "4")), true)
+                : found(rows(1), true));
+        events(Map.of(706L, 50_000L));
+
+        final Map<String, Object> result = checks.runTestSearches(steppingWorld.context(), dashboard(),
+                List.of(706L), 0, List.of(), null, 0, List.of(), null, null, "not counted from the Events: "
+                                                                            + "stream 706 (longer than read)");
+
+        final Map<?, ?> documents = (Map<?, ?>) ((List<?>) result.get("checks")).getFirst();
+        assertThat(documents.get("returned")).isEqualTo(4L);
+        assertThat(documents.get("independent")).isEqualTo(false);
+        assertThat(String.valueOf(documents.get("unproven"))).contains("stream 706 (longer than read)");
+        assertThat(documents.containsKey("expected")).isFalse();
+        assertThat(result.get("passed")).isEqualTo(true);
     }
 
     private Dashboard dashboard() {

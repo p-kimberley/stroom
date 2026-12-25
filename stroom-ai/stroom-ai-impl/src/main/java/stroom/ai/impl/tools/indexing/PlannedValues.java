@@ -113,6 +113,12 @@ public final class PlannedValues {
         return dropped;
     }
 
+    /// @return Why the events can't be read as the plan's XSLT reads them (its `drop_when` doesn't compile), or null
+    /// when they can.
+    public String unreadable() {
+        return unreadable;
+    }
+
     /// @return How many events each record held, in order.
     public List<Integer> eventsPerRecord() {
         return List.copyOf(eventsPerRecord);

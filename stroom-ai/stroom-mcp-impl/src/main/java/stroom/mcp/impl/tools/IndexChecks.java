@@ -513,19 +513,15 @@ class IndexChecks {
                                         final List<SearchCheck> searches,
                                         final String pipelineUuid) {
         return runTestSearches(context, dashboard, streamIds, expected, exact, timeRange, retries, searches,
-                pipelineUuid, null);
+                pipelineUuid, null, null);
     }
 
-    /// As [#runTestSearches(ToolCallContext, Dashboard, List, long, List, Map, int, List, String)], with each exact
-    /// match and search counted from the Events as well ([EventsExpectations]): it passes only when the index finds as
-    /// many documents as the Events hold, whatever count was asserted (an agent's asserted counts can be wrong, or
-    /// taken from the index itself). A check of a field the Events can't give the count of is `independent: false`, and
-    /// doesn't count towards `passed`.
+    /// As the other, with the documents expected known.
     ///
     /// @param context      The call.
     /// @param dashboard    The verification dashboard (saved or not).
     /// @param streamIds    The Events streams indexed.
-    /// @param expected     The Events records in them.
+    /// @param expected     The documents expected.
     /// @param exact        Exact-match checks, each `{field, value, expected?}`.
     /// @param timeRange    `{field, from, to, expected}`, or null.
     /// @param retries      Retries while the index catches up.
@@ -544,6 +540,42 @@ class IndexChecks {
                                         final List<SearchCheck> searches,
                                         final String pipelineUuid,
                                         final EventsExpectations.Sample events) {
+        return runTestSearches(context, dashboard, streamIds, expected, exact, timeRange, retries, searches,
+                pipelineUuid, events, null);
+    }
+
+    /// As [#runTestSearches(ToolCallContext, Dashboard, List, long, List, Map, int, List, String)], with each exact
+    /// match and search counted from the Events as well ([EventsExpectations]): it passes only when the index finds as
+    /// many documents as the Events hold, whatever count was asserted (an agent's asserted counts can be wrong, or
+    /// taken from the index itself). A check of a field the Events can't give the count of is `independent: false`, and
+    /// doesn't count towards `passed`.
+    ///
+    /// @param context      The call.
+    /// @param dashboard    The verification dashboard (saved or not).
+    /// @param streamIds    The Events streams indexed.
+    /// @param expected     The Events records in them.
+    /// @param exact        Exact-match checks, each `{field, value, expected?}`.
+    /// @param timeRange    `{field, from, to, expected}`, or null.
+    /// @param retries      Retries while the index catches up.
+    /// @param searches     Any other searches.
+    /// @param pipelineUuid The indexing pipeline, or null.
+    /// @param events       The Events read for the counts, or null when there is no plan to read them by.
+    /// @param unproven     Why the documents expected can't be counted (drop_when over events too many to read), or
+    ///                     null when `expected` is known: the documents are then counted, the check not counting
+    ///                     towards passing.
+    /// @return As the other gives.
+    /// @throws ToolTimeoutException if the call is cancelled.
+    Map<String, Object> runTestSearches(final ToolCallContext context,
+                                        final Dashboard dashboard,
+                                        final List<Long> streamIds,
+                                        final long expected,
+                                        final List<Map<String, String>> exact,
+                                        final Map<String, Object> timeRange,
+                                        final int retries,
+                                        final List<SearchCheck> searches,
+                                        final String pipelineUuid,
+                                        final EventsExpectations.Sample events,
+                                        final String unproven) {
         final EventsExpectations.Sample counted = events != null && events.any()
                 ? events
                 : null;
@@ -558,8 +590,9 @@ class IndexChecks {
                 expected, pipelineUuid);
         final List<String> unfinished = new ArrayList<>();
         final List<Map.Entry<String, Supplier<Map<String, Object>>>> planned = new ArrayList<>();
-        planned.add(Map.entry("documents", () -> documents(context, unsorted, streamIds, expected, retries, label,
-                progress)));
+        planned.add(Map.entry("documents", () -> unproven == null
+                ? documents(context, unsorted, streamIds, expected, retries, label, progress)
+                : documentsUnproven(context, unsorted, streamIds, unproven, label)));
         for (final Map<String, String> item : exact) {
             planned.add(Map.entry("exact " + item.get("field") + "=" + item.get("value"),
                     () -> exactMatch(context, unsorted, byStream, item, label, counted)));
@@ -671,6 +704,32 @@ class IndexChecks {
         final Map<String, Object> out = new LinkedHashMap<>(complete);
         out.remove("progress");
         final List<Object> errors = new ArrayList<>(NullSafe.list((List<?>) complete.get("errors")));
+        errors.addAll(found.errors());
+        putErrors(out, errors);
+        out.put("sample", found.rows().subList(0, Math.min(3, found.rows().size())));
+        out.put("_rows", found.rows());
+        out.put("_spec", Map.of());
+        return out;
+    }
+
+    // The streams' documents counted with none expected, as the Events can't say how many there should be: said, and
+    // not counted towards passing.
+    private Map<String, Object> documentsUnproven(final ToolCallContext context,
+                                                  final Dashboard dashboard,
+                                                  final List<Long> streamIds,
+                                                  final String unproven,
+                                                  final String label) {
+        final Counted counted = count(context, dashboard, of(streamIds),
+                "Counting the documents of streams " + ToolText.repr(streamIds) + " in " + label);
+        final Found found = search(context, dashboard, byStream(streamIds), PAGE,
+                "Reading the documents of streams " + ToolText.repr(streamIds) + " in " + label);
+        final Map<String, Object> out = new LinkedHashMap<>();
+        out.put("check", "documents for streams " + ToolText.repr(streamIds));
+        out.put("returned", counted.count());
+        out.put("pass", false);
+        out.put(INDEPENDENT, false);
+        out.put("unproven", unproven);
+        final List<Object> errors = new ArrayList<>(counted.errors());
         errors.addAll(found.errors());
         putErrors(out, errors);
         out.put("sample", found.rows().subList(0, Math.min(3, found.rows().size())));

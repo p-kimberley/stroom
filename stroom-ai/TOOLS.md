@@ -11994,7 +11994,7 @@ doesn't ask the columns with an `ask_user` of its own. build_status's `next` sti
 
 Then the test searches (`IndexChecks.runTestSearches`), each of the sample's streams only and unsorted, as the
 index may hold millions of other documents (a check of the whole index answered for them, and sorting made Stroom
-read every match): every document of the streams (the count must match `expected_documents`, retried every 5 s
+read every match): every document of the streams (the count must match the documents expected, retried every 5 s
 while the index catches up, stopping early when two counts agree or Stroom couldn't finish counting); an exact
 match per `exact` item; the time range; and any further `searches`. Each exact match and search (EQUALS with
 wildcards, NOT_EQUALS, IN, and number ranges) is counted from the Events themselves (`EventsExpectations`,
@@ -12007,7 +12007,14 @@ assertion's error (`assertion`), not the index's; an exact value no event holds 
 can't count (a field the XSLT computes or Stroom writes, analysed text, a date, objects made distinct by a key,
 CONTAINS, MATCHES_REGEX) is `independent: false` and doesn't count towards `passed`. Otherwise an agent's
 asserted counts may be wrong several times, until it takes every expected count from the index itself and reruns until
-all pass. `expected_counts` says where the counts came from (given, without a kept plan). `findings` names the
+all pass. `expected_counts` says where the counts came from (given, without a kept plan). The documents expected
+are counted by Stroom too where a plan is kept (`EventsExpectations.Sample.expectedDocuments`): a stream read whole
+gives the events its plan indexes (drop_when's left out), a longer one its records as Stroom's data viewer counts them
+(`IndexChecks.streamEvents`). A longer one under drop_when can't be counted without reading every event, so the
+documents check is then `unproven` and `independent: false`, not a failure. `expected_documents` is needed only
+without a kept plan; one given that differs from Stroom's count is ignored, and `expected_documents` in the result
+says so. Otherwise the agent may pass the events check_events read (500) for streams of 2,457 records, and chase
+documents that were never missing. `findings` names the
 core fields of the convention (ECS `level: core`, and the time field) empty in more than half the events read, with
 their Events paths, for the user (e.g. event.action empty in 2,233 of 2,457 documents), and those of
 an Elasticsearch index Stroom doesn't list however many events hold them (`not_in_index`: no document gave it a
@@ -12047,8 +12054,9 @@ record made before the streams were kept still counts as done. Otherwise, after 
 indexed, over an index of the Events it replaced. `checks=false`, when the user asks to skip verification, makes the dashboard and returns its link
 with no searches; nothing is marked verified.
 
-* **Arguments**: `build`, `index_uuid`, `backend`, `stream_ids`, `expected_documents`, `fields` (the table's
-  columns, as the index names them) (required); `exact` (`{field, value}` each, `expected` compared with the
+* **Arguments**: `build`, `index_uuid`, `backend`, `stream_ids`, `fields` (the table's
+  columns, as the index names them) (required); `expected_documents` (only without a plan kept with the indexing
+  XSLT); `exact` (`{field, value}` each, `expected` compared with the
   Events' count); `time_range` (`{field, from, to, expected}`); `retries` (0 to 20, default 6); `searches` (`{field, condition, value, expected}`,
   conditions as a dashboard's, default EQUALS); `pipeline_uuid`; `checks` (default true).
 * **Returns**: `dashboard` (`uuid`, `name`, `saved`, `link` when saved, and the design), `passed`, `checks` (each
@@ -12063,7 +12071,7 @@ with no searches; nothing is marked verified.
   `fields` each `field`, `documents`, `why`, `fix`; any `more`, `blocking`, `next`); or `checks_skipped`.
 * **Refuses**: `stream_ids` a build's pipeline made before its code last changed (`EventsFreshness`, naming the
   reprocess: a pass is recorded for the indexing pipeline); missing arguments; `backend` other than the two;
-  `expected_documents` or `retries` not a whole number
+  `expected_documents` missing without a kept plan; `expected_documents` or `retries` not a whole number
   in range; malformed `exact` or `time_range`; a search with no field or a condition dashboards don't take; an
   index doc that can't be read; an Elasticsearch index that doesn't exist on its cluster (`ElasticIndexPresence`
   says absent; called before anything was indexed, it would otherwise fail with Elasticsearch's "no such index"),

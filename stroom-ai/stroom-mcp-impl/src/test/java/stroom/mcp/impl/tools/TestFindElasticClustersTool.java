@@ -104,6 +104,15 @@ class TestFindElasticClustersTool {
     }
 
     @Test
+    void testTheDescriptionLeavesTheClusterChoiceToCreateIndexDocsForm() {
+        // Told to confirm the cluster with the user, the agent asked it in a form of its own before create_index_doc,
+        // whose form offers the clusters.
+        assertThat(tool.definition().description())
+                .contains("create_index_doc's form offers the clusters", "don't ask the user which yourself")
+                .doesNotContain("confirm it with the user");
+    }
+
+    @Test
     void testTheToolIsAnIndexingOne() {
         assertThat(tool.category()).isEqualTo(AiToolCategory.INDEXING);
         assertThat(tool.isReadOnly()).isTrue();

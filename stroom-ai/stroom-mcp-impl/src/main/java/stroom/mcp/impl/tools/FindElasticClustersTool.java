@@ -93,8 +93,9 @@ class FindElasticClustersTool extends AbstractBuiltInTool {
         return ToolDefinition.builder(toolName())
                 .description("Elasticsearch: the Elastic Cluster docs in Stroom with their connection URLs (never "
                              + "credentials), the Elastic Index docs that use each, and those docs' settings. Pick "
-                             + "the cluster that sibling sources use and confirm it with the user; this tool never "
-                             + "creates or changes cluster docs.")
+                             + "the cluster that sibling sources use; create_index_doc's form offers the clusters, "
+                             + "so don't ask the user which yourself. This tool never creates or changes cluster "
+                             + "docs.")
                 .parameters(ObjectSchema.builder()
                         .addBooleanProperty(TEST_ARG, "Also run Stroom's connection test on each.")
                         .build())

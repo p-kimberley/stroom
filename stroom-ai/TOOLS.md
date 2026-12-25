@@ -4530,7 +4530,8 @@ connection settings and credentials, as its Test Connection button does · chat 
 
 Lists the Elastic Cluster docs the user can view with their connection URLs (never credentials), and the Elastic
 Index docs that use each with `index_name`, `time_field` and `path`. It never creates or changes a cluster doc; the
-description tells the agent to pick the cluster sibling sources use and confirm it with the user.
+description tells the agent to pick the cluster sibling sources use and not to ask the user which itself, as
+`create_index_doc`'s form offers the clusters.
 
 * **Arguments**: `test` (optional boolean: also run Stroom's connection test on each).
 * **Returns**: `clusters` (each `name`, `uuid`, `urls`, `index_docs`, and with `test` a `test` of `ok` and `message`),

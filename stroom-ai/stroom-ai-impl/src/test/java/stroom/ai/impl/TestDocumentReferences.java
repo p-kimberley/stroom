@@ -130,7 +130,7 @@ class TestDocumentReferences {
 
         assertThat(((UserMessage) documentReferences.note(attachment)).singleText())
                 .isEqualTo("[Referenced document: Dictionary 'Malicious IPs' (uuid dict-uuid, /Security/Lookups). "
-                           + "Use document_info, read_document or document_documentation with its uuid to see "
+                           + "Use document_info, read_document or read_documentation_tab with its uuid to see "
                            + "it.]");
 
         Mockito.when(documentAccess.canView(DICTIONARY)).thenReturn(false);

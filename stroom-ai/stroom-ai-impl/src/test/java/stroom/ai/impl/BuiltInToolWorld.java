@@ -286,7 +286,7 @@ public final class BuiltInToolWorld implements AutoCloseable {
             Map.entry("gantt_chart", "{\"path\":\"/outputs/a.csv\",\"start\":\"EventId\",\"label\":\"UserId\"}"),
             Map.entry("document_info", "{\"uuid\":\"xslt-uuid\"}"),
             Map.entry("read_document", "{\"uuid\":\"xslt-uuid\"}"),
-            Map.entry("document_documentation", "{\"uuid\":\"dictionary-uuid\"}"),
+            Map.entry("read_documentation_tab", "{\"uuid\":\"dictionary-uuid\"}"),
             Map.entry("folder_contents", "{\"folder\":\"folder-uuid\"}"),
             Map.entry("get_instructions", "{\"folders\":[\"/Test\"]}"),
             Map.entry("current_results", "{}"),

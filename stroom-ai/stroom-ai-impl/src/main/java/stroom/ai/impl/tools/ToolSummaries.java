@@ -65,7 +65,7 @@ public final class ToolSummaries {
                     "Lists a data source's fields and the conditions each supports."),
             Map.entry(ToolName.DESCRIBE_FEED.id(), "Describes what a feed holds and what its fields mean."),
             Map.entry(ToolName.DESCRIBE_TEMPLATE.id(), "Onboarding: describes how a pipeline template is used."),
-            Map.entry(ToolName.DOCUMENT_DOCUMENTATION.id(), "Reads a document's documentation."),
+            Map.entry(ToolName.READ_DOCUMENTATION_TAB.id(), "Reads a document's Documentation tab."),
             Map.entry(ToolName.DOCUMENT_INFO.id(), "Describes a document: its type, path, tags and history."),
             Map.entry(ToolName.DOCUMENT_LINKS.id(), "Follows the dependencies between documents."),
             Map.entry(ToolName.DRAFT_CEF_MAPPING.id(),

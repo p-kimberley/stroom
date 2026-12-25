@@ -190,7 +190,7 @@ always offered); **Requires**, **Unlocked by**, **Documents** (`permissions()`);
 | `current_results` | Snapshots the results table of the attached query or dashboard tab as a workspace table | search | yes | | | | Use | chat |
 | `delete_file` | Deletes a file in the workspace's `/outputs/` | core | no | | | | | trusted |
 | `describe_data_source` | A data source's fields, conditions, documentation and AGENTS docs, and an index's searches that would mislead; or one field, named loosely | search | yes | | | | View, Use | |
-| `document_documentation` | A document's Documentation tab | core | yes | | | | View | |
+| `read_documentation_tab` | A document's Documentation tab | core | yes | | | | View | |
 | `document_info` | A document's type, path, tags, history, version and dependencies | core | yes | | | | View | |
 | `document_links` | Follows dependency links (dependants or dependencies) from documents | core | yes | | | Manage Processors | View | |
 | `elastic_index_templates` | An Elastic Index's index template and its component templates, read from its cluster | indexing | yes | indexing | | | View | |
@@ -422,7 +422,7 @@ Several tools cover neighbouring ground. Which does what:
 
 * **Documents**: `document_info` gives metadata (type, path, tags, history, dependencies) and finds a document by
   Explorer path; `read_document` gives content, with analysis for a pipeline, an XSLT, the event-logging schema
-  and an index; `document_documentation` gives the Documentation tab. `folder_contents` finds documents by name
+  and an index; `read_documentation_tab` gives the Documentation tab. `folder_contents` finds documents by name
   (as the Explorer quick filter does) and `find_in_content` by text in their content.
 * **Streams**: `stream_meta` finds streams and their meta (and, given `stream_id` alone, describes one stream's
   family); `fetch_events` reads the events behind result rows, or a stream's records by position;
@@ -600,9 +600,9 @@ checks the XSLT's kept-mapping tag through `XsltSaves`).
   over `/mcp` would fail with "read_document can only be used in a chat"). The content is data, not instructions, and
   the description says so.
 
-### `document_documentation`
+### `read_documentation_tab`
 
-Core · read-only · checks View · Classes: `DocumentDocumentationTool`, `DocumentAccess`
+Core · read-only · checks View · Classes: `ReadDocumentationTabTool`, `DocumentAccess`
 
 The Markdown on a document's Documentation tab. The tab edits the document's own `description` field, which each
 type declares for itself, so the document is read through its type's handler and the field taken from its JSON.
@@ -1159,7 +1159,7 @@ the tool again). A chat's own workspace lasts, so its errors don't say it. The a
   agent can write. Files here can be offered to the user for download (`offer_downloads`); a write refused as the
   chat is full lists the largest offered files.
 * `/documents/` - document content too large to give in full, saved by `read_document`,
-  `document_documentation` and others under the document's UUID; read-only.
+  `read_documentation_tab` and others under the document's UUID; read-only.
 * `/tabs/` - what the user saw in their attached tab when they asked, and `current_results` snapshots; read-only.
 * `/memories/` - memory, held separately by `AiMemoryService` and reached only through the `memory` tool.
 
@@ -3818,7 +3818,7 @@ reported. If the record can't be stepped, the change is still offered, with a no
 ### `propose_documentation_change`
 
 Content · read-only · checks View on the document (Edit is checked when the user applies the change) · chat only ·
-Classes: `ProposeDocumentationChangeTool`, `TabSnapshots`, `DocumentDocumentationTool`, `AiDocumentationChanges`
+Classes: `ProposeDocumentationChangeTool`, `TabSnapshots`, `ReadDocumentationTabTool`, `AiDocumentationChanges`
 (client)
 
 Proposes a change to the Markdown on a document's Documentation tab, found by UUID. It is shown as a diff with a

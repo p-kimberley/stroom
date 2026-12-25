@@ -232,7 +232,7 @@ class TestBundledKnowledge {
     @Test
     void noMergedToolIsATool() {
         // Each is now a built-in tool's part: find_documents is folder_contents name= (find_in_content for
-        // content), describe_document is read_document (with document_links and document_documentation),
+        // content), describe_document is read_document (with document_links and read_documentation_tab),
         // find_streams and describe_stream are stream_meta, read_stream is fetch_events streamId=, and find_events
         // is search_events index=.
         assertThat(toolNames()).doesNotContainAnyElementsOf(MERGED)

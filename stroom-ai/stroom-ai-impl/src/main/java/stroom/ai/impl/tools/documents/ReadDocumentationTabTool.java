@@ -45,11 +45,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
-/// `document_documentation` - the Markdown on a Stroom document's Documentation tab, read as the user. The tab edits
+/// `read_documentation_tab` - the Markdown on a Stroom document's Documentation tab, read as the user. The tab edits
 /// the document's own `description` field, which each type declares for itself, so the document is read through
 /// its type's handler and the field taken from it. A document the user can't view is refused without saying
 /// whether it exists.
-public class DocumentDocumentationTool extends AbstractWorkspaceTool {
+public class ReadDocumentationTabTool extends AbstractWorkspaceTool {
 
     static final String UUID_ARG = "uuid";
     // The type of a Documentation document.
@@ -59,13 +59,13 @@ public class DocumentDocumentationTool extends AbstractWorkspaceTool {
     // The field holding a Documentation document's own text.
     private static final String DOCUMENTATION_FIELD = "documentation";
 
-    private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(DocumentDocumentationTool.class);
+    private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(ReadDocumentationTabTool.class);
 
     private final DocumentAccess documentAccess;
 
     @Inject
-    DocumentDocumentationTool(final ChatWorkspace workspace, final DocumentAccess documentAccess) {
-        super(ToolName.DOCUMENT_DOCUMENTATION, workspace);
+    ReadDocumentationTabTool(final ChatWorkspace workspace, final DocumentAccess documentAccess) {
+        super(ToolName.READ_DOCUMENTATION_TAB, workspace);
         this.documentAccess = documentAccess;
     }
 
@@ -110,7 +110,7 @@ public class DocumentDocumentationTool extends AbstractWorkspaceTool {
         }
         final DocRef docRef = node.getDocRef();
         documentAccess.logView(context.session(), docRef, "Documentation read by the "
-                + ToolName.DOCUMENT_DOCUMENTATION.id() + " tool");
+                + ToolName.READ_DOCUMENTATION_TAB.id() + " tool");
         final Optional<Object> doc = documentAccess.read(docRef);
         if (doc.isEmpty()) {
             return ToolResult.text("Error: " + ReadDocumentTool.describe(docRef) + " couldn't be read.");
@@ -124,7 +124,7 @@ public class DocumentDocumentationTool extends AbstractWorkspaceTool {
                 .or(() -> DOCUMENTATION_TYPE.equals(docRef.getType())
                         ? field(doc.get(), DOCUMENTATION_FIELD)
                         : Optional.empty())
-                .map(DocumentDocumentationTool::withoutKeptBlocks)
+                .map(ReadDocumentationTabTool::withoutKeptBlocks)
                 .orElse(null);
         final String elsewhere = documentedBeside(docRef);
         if (documentation == null || documentation.isBlank()) {

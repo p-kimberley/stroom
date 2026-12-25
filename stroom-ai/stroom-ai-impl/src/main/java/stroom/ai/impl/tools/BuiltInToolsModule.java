@@ -23,7 +23,7 @@ import stroom.ai.impl.tools.chat.TaskListTool;
 import stroom.ai.impl.tools.compare.CompareActivityTool;
 import stroom.ai.impl.tools.config.ConfigPropertiesTool;
 import stroom.ai.impl.tools.documents.DocumentAnalyses;
-import stroom.ai.impl.tools.documents.DocumentDocumentationTool;
+import stroom.ai.impl.tools.documents.ReadDocumentationTabTool;
 import stroom.ai.impl.tools.documents.DocumentInfoTool;
 import stroom.ai.impl.tools.documents.DocumentLinksTool;
 import stroom.ai.impl.tools.documents.ElasticIndexTemplatesTool;
@@ -136,7 +136,7 @@ public class BuiltInToolsModule extends AbstractModule {
                 .addBinding(SummariseColumnTool.class)
                 .addBinding(DocumentInfoTool.class)
                 .addBinding(ReadDocumentTool.class)
-                .addBinding(DocumentDocumentationTool.class)
+                .addBinding(ReadDocumentationTabTool.class)
                 .addBinding(FolderContentsTool.class)
                 .addBinding(GetInstructionsTool.class)
                 .addBinding(InstructionEvidenceTool.class)

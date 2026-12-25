@@ -16,7 +16,6 @@ check_instructions
 current_results
 delete_file
 describe_data_source
-document_documentation
 document_info
 document_links
 esql_query
@@ -42,6 +41,7 @@ propose_instructions
 propose_query
 propose_query_change
 read_document
+read_documentation_tab
 read_file
 read_turn
 run_stroomql
@@ -69,7 +69,6 @@ ask_user
 check_instructions
 current_results
 describe_data_source
-document_documentation
 document_info
 document_links
 esql_query
@@ -95,6 +94,7 @@ propose_instructions
 propose_query
 propose_query_change
 read_document
+read_documentation_tab
 read_file
 read_turn
 run_stroomql
@@ -120,7 +120,6 @@ ask_user
 check_instructions
 current_results
 describe_data_source
-document_documentation
 document_info
 document_links
 esql_query
@@ -146,6 +145,7 @@ propose_instructions
 propose_query
 propose_query_change
 read_document
+read_documentation_tab
 read_file
 read_turn
 run_stroomql
@@ -1375,33 +1375,6 @@ Gives a data source's fields: each field's type, the conditions it supports and 
 }
 
 ================================================================================
-## document_documentation
-
-isReadOnly: true
-readsUntrustedContent: true
-boundsItsOutput: true
-strict: null
-metadata: { }
-offered in modes: AGENT, ASK, PLAN
-
-### Description
-
-Reads the documentation of a Stroom document given its UUID: the Markdown on its Documentation tab, or 'none' if it has none. Use read_document for the document's content (including a Documentation document's text).
-
-### Parameters
-
-{
-  "properties" : {
-    "uuid" : {
-      "description" : "The document's UUID.",
-      "type" : "string"
-    }
-  },
-  "required" : [ "uuid" ],
-  "type" : "object"
-}
-
-================================================================================
 ## document_info
 
 isReadOnly: true
@@ -1413,7 +1386,7 @@ offered in modes: AGENT, ASK, PLAN
 
 ### Description
 
-Describes a Stroom document (e.g. a feed, pipeline, XSLT, dictionary, index or dashboard) given its UUID: its type, name, Explorer path, tags, who created and last changed it and when, its version, and the documents it depends on and that depend on it, each as a link. Give its Explorer path instead of its UUID to look it up by where it is, e.g. '/Feeds/Events/Acme/ACME-EVENTS'. Use read_document for its content and document_documentation for its documentation, and folder_contents with name to find documents by name and type.
+Describes a Stroom document (e.g. a feed, pipeline, XSLT, dictionary, index or dashboard) given its UUID: its type, name, Explorer path, tags, who created and last changed it and when, its version, and the documents it depends on and that depend on it, each as a link. Give its Explorer path instead of its UUID to look it up by where it is, e.g. '/Feeds/Events/Acme/ACME-EVENTS'. Use read_document for its content and read_documentation_tab for its documentation, and folder_contents with name to find documents by name and type.
 
 ### Parameters
 
@@ -2976,7 +2949,7 @@ offered in modes: AGENT, ASK, PLAN
 
 ### Description
 
-Proposes a change to the documentation of a Stroom document given its UUID: the Markdown on its Documentation tab. Use it whenever the user asks you to write, document or improve a document's documentation, rather than writing the Markdown out in your answer. The user is shown a diff with a 'Review and apply' button; nothing changes until they apply it to the Documentation tab's editor, unsaved, for them to save. Read the current documentation first (document_documentation) and the document itself, so what you write is accurate. Give either edits (best for small changes) or the whole revised Markdown, keeping what needn't change exactly as it is.
+Proposes a change to the documentation of a Stroom document given its UUID: the Markdown on its Documentation tab. Use it whenever the user asks you to write, document or improve a document's documentation, rather than writing the Markdown out in your answer. The user is shown a diff with a 'Review and apply' button; nothing changes until they apply it to the Documentation tab's editor, unsaved, for them to save. Read the current documentation first (read_documentation_tab) and the document itself, so what you write is accurate. Give either edits (best for small changes) or the whole revised Markdown, keeping what needn't change exactly as it is.
 
 ### Parameters
 
@@ -3851,6 +3824,33 @@ Reads the content of a Stroom document given its UUID: the code of an XSLT, text
     }
   },
   "required" : [ ],
+  "type" : "object"
+}
+
+================================================================================
+## read_documentation_tab
+
+isReadOnly: true
+readsUntrustedContent: true
+boundsItsOutput: true
+strict: null
+metadata: { }
+offered in modes: AGENT, ASK, PLAN
+
+### Description
+
+Reads the documentation of a Stroom document given its UUID: the Markdown on its Documentation tab, or 'none' if it has none. Use read_document for the document's content (including a Documentation document's text).
+
+### Parameters
+
+{
+  "properties" : {
+    "uuid" : {
+      "description" : "The document's UUID.",
+      "type" : "string"
+    }
+  },
+  "required" : [ "uuid" ],
   "type" : "object"
 }
 

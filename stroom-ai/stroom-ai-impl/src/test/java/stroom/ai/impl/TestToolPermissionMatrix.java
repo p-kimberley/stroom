@@ -67,7 +67,7 @@ class TestToolPermissionMatrix {
             new Case("document_links", null, List.of(Need.VIEW)),
             new Case("read_document", null, List.of(Need.VIEW)),
             new Case("document_info", null, List.of(Need.VIEW)),
-            new Case("document_documentation", null, List.of(Need.VIEW)),
+            new Case("read_documentation_tab", null, List.of(Need.VIEW)),
             new Case("get_instructions", null, List.of(Need.VIEW)),
             new Case("xslt_lookups", null, List.of(Need.VIEW)),
             new Case("find_in_content", null, List.of(Need.VIEW)),

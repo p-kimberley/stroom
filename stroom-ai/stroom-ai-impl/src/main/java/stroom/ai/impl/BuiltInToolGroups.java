@@ -51,7 +51,7 @@ public final class BuiltInToolGroups {
     /// proposals a tab's guidance relies on.
     static final Set<String> ALWAYS_OFFERED = Set.of(ToolName.ASK_USER.id(), ToolName.CHECK_INSTRUCTIONS.id(),
             ToolName.CURRENT_RESULTS.id(), ToolName.DELETE_FILE.id(), ToolName.DESCRIBE_DATA_SOURCE.id(),
-            ToolName.DESCRIBE_FEED.id(), ToolName.DOCUMENT_DOCUMENTATION.id(), ToolName.DOCUMENT_INFO.id(),
+            ToolName.DESCRIBE_FEED.id(), ToolName.READ_DOCUMENTATION_TAB.id(), ToolName.DOCUMENT_INFO.id(),
             ToolName.DOCUMENT_LINKS.id(), ToolName.ESQL_QUERY.id(), ToolName.FETCH_EVENTS.id(),
             ToolName.FIND_IN_CONTENT.id(), ToolName.FIND_REFERENCE_DATA.id(), ToolName.FOLDER_CONTENTS.id(),
             ToolName.GET_CURRENT_DATE.id(), ToolName.GET_CURRENT_DATETIME.id(), ToolName.GET_CURRENT_TIME.id(),

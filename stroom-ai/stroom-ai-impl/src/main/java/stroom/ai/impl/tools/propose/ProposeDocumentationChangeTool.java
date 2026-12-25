@@ -33,7 +33,7 @@ import stroom.ai.impl.tools.ToolSchema.ArraySchema;
 import stroom.ai.impl.tools.ToolSchema.ObjectSchema;
 import stroom.ai.impl.tools.ToolUserAction;
 import stroom.ai.impl.tools.documents.DocumentAccess;
-import stroom.ai.impl.tools.documents.DocumentDocumentationTool;
+import stroom.ai.impl.tools.documents.ReadDocumentationTabTool;
 import stroom.ai.impl.tools.documents.ReadDocumentTool;
 import stroom.ai.impl.workspace.ChatWorkspace;
 import stroom.ai.impl.workspace.WorkspaceException;
@@ -129,7 +129,7 @@ public class ProposeDocumentationChangeTool extends AbstractWorkspaceTool {
                                   + "documentation, rather than writing the Markdown out in your answer. The user "
                                   + "is shown a diff with a 'Review and apply' button; nothing changes until they "
                                   + "apply it to the Documentation tab's editor, unsaved, for them to save. Read the "
-                                  + "current documentation first (document_documentation) and the document itself, "
+                                  + "current documentation first (read_documentation_tab) and the document itself, "
                                   + "so what you write is accurate.")
                         .general(" Give either edits (best for small changes) or the whole revised Markdown, "
                                  + "keeping what needn't change exactly as it is.")
@@ -267,7 +267,7 @@ public class ProposeDocumentationChangeTool extends AbstractWorkspaceTool {
                         : Optional.of(new Base(part.text(), true, tab.hash()));
             }
         }
-        return Optional.of(new Base(DocumentDocumentationTool.description(doc).orElse(""), false, null));
+        return Optional.of(new Base(ReadDocumentationTabTool.description(doc).orElse(""), false, null));
     }
 
     private static String refusal(final String described) {

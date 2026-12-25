@@ -20,7 +20,7 @@ import stroom.ai.impl.tools.StroomLinks;
 import stroom.ai.impl.tools.ToolSession;
 import stroom.ai.impl.tools.ToolText;
 import stroom.ai.impl.tools.documents.DocumentAccess;
-import stroom.ai.impl.tools.documents.DocumentDocumentationTool;
+import stroom.ai.impl.tools.documents.ReadDocumentationTabTool;
 import stroom.ai.impl.tools.documents.KeptMapping;
 import stroom.ai.impl.tools.indexing.FieldPlan;
 import stroom.ai.impl.tools.indexing.PlannedField;
@@ -436,7 +436,7 @@ public class DataSourceDocumentation {
             final String text = doc.text().strip();
             sb.append(text, 0, Math.min(text.length(), room));
             if (text.length() > room) {
-                sb.append("\n[cut short; read the rest with read_document or document_documentation, uuid ")
+                sb.append("\n[cut short; read the rest with read_document or read_documentation_tab, uuid ")
                         .append(doc.from().getUuid()).append(']');
             }
             used += Math.min(text.length(), room);
@@ -543,7 +543,7 @@ public class DataSourceDocumentation {
             return Optional.empty();
         }
         return documentAccess.read(docRef)
-                .flatMap(DocumentDocumentationTool::description)
+                .flatMap(ReadDocumentationTabTool::description)
                 .filter(NullSafe::isNonBlankString)
                 .map(text -> new Documented(docRef, docRef, what, text));
     }

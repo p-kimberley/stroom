@@ -102,7 +102,7 @@ public class DocumentInfoTool extends AbstractBuiltInTool {
                                  + "last changed it and when, its version, and the documents it depends on and that "
                                  + "depend on it, each as a link. Give its Explorer path instead of its UUID to look "
                                  + "it up by where it is, e.g. '/Feeds/Events/Acme/ACME-EVENTS'.")
-                        .chatOnly(" Use read_document for its content and document_documentation for its "
+                        .chatOnly(" Use read_document for its content and read_documentation_tab for its "
                                   + "documentation, and folder_contents with name to find documents by name and "
                                   + "type.")
                         .build())

@@ -47,7 +47,7 @@ import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-class TestDocumentDocumentationTool {
+class TestReadDocumentationTabTool {
 
     private static final DocRef DICTIONARY = new DocRef(DictionaryDoc.TYPE, "dict-uuid", "Malicious IPs");
 
@@ -58,11 +58,11 @@ class TestDocumentDocumentationTool {
     @SuppressWarnings("rawtypes")
     private final Map<DocumentTypeName, DocumentActionHandler> handlers = new HashMap<>();
     private final DocumentActionHandler<?> handler = Mockito.mock(DocumentActionHandler.class);
-    private DocumentDocumentationTool tool;
+    private ReadDocumentationTabTool tool;
 
     @BeforeEach
     void setUp() {
-        tool = new DocumentDocumentationTool(workspace, new DocumentAccess(() -> explorerNodeService,
+        tool = new ReadDocumentationTabTool(workspace, new DocumentAccess(() -> explorerNodeService,
                 securityContext, () -> handlers, auditLog));
         Mockito.when(workspace.limits()).thenReturn(new AiWorkspaceConfig());
         Mockito.when(workspace.withTimeLimit(Mockito.any(Duration.class), Mockito.any()))
@@ -162,7 +162,7 @@ class TestDocumentDocumentationTool {
                 .documentation("| Code | Meaning |\n| H20 | Password changed |").build())
                 .when(documentation).readDocument(reference);
 
-        assertThat(tool.execute(new ToolCall(null, ToolName.DOCUMENT_DOCUMENTATION.id(), "{\"uuid\":\"ref-uuid\"}"),
+        assertThat(tool.execute(new ToolCall(null, ToolName.READ_DOCUMENTATION_TAB.id(), "{\"uuid\":\"ref-uuid\"}"),
                 ToolCalls.inChat(1, workspace)).text())
                 .isEqualTo("Documentation of Documentation 'ACME - Reference - Event codes':\n\n"
                            + "| Code | Meaning |\n| H20 | Password changed |");
@@ -170,9 +170,9 @@ class TestDocumentDocumentationTool {
 
     @Test
     void theDescriptionIsTakenFromTheDocumentsJson() {
-        assertThat(DocumentDocumentationTool.description(new DictionaryDoc("u", "n", null, null, null, null, null,
+        assertThat(ReadDocumentationTabTool.description(new DictionaryDoc("u", "n", null, null, null, null, null,
                 "Some *markdown*", null, List.of()))).contains("Some *markdown*");
-        assertThat(DocumentDocumentationTool.description(Map.of("other", "x"))).isEmpty();
+        assertThat(ReadDocumentationTabTool.description(Map.of("other", "x"))).isEmpty();
     }
 
     private void canView(final boolean view) {
@@ -185,7 +185,7 @@ class TestDocumentDocumentationTool {
     }
 
     private String run() {
-        return tool.execute(new ToolCall(null, ToolName.DOCUMENT_DOCUMENTATION.id(), "{\"uuid\":\"dict-uuid\"}"),
+        return tool.execute(new ToolCall(null, ToolName.READ_DOCUMENTATION_TAB.id(), "{\"uuid\":\"dict-uuid\"}"),
                 ToolCalls.inChat(1, workspace)).text();
     }
 }

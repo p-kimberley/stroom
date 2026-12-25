@@ -104,11 +104,11 @@ class TestBuiltInToolCatalogue {
 
     @Test
     void aToolProposesChangesToADocumentsDocumentation() {
-        // Asked to document a dashboard, the agent must be able to: document_documentation only reads a Documentation
+        // Asked to document a dashboard, the agent must be able to: read_documentation_tab only reads a Documentation
         // tab, so a built-in tool proposes a change to one, for any type of document.
         assertThat(builtInTools.toolMap().keySet())
                 .extracting(ToolSpecification::name)
-                .contains("document_documentation", "propose_documentation_change");
+                .contains("read_documentation_tab", "propose_documentation_change");
     }
 
     private void appendTool(final StringBuilder sb,

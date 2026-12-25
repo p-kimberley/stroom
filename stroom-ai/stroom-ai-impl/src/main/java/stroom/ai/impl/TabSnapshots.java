@@ -360,7 +360,7 @@ public class TabSnapshots {
         // A folder has no Documentation tab.
         if (!ExplorerConstants.isFolderOrSystem(docRef)
             && parts.stream().noneMatch(part -> AiTabSnapshotPart.DOCUMENTATION.equals(part.name()))) {
-            sb.append(" Its Documentation tab is as saved: read it with document_documentation if needed.");
+            sb.append(" Its Documentation tab is as saved: read it with read_documentation_tab if needed.");
         }
         if (NullSafe.isNonBlankString(snapshot.note())) {
             sb.append(' ').append(snapshot.note().strip());

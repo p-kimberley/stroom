@@ -1210,7 +1210,7 @@ class TestContextAssembler {
         assertThat(messages).filteredOn(UserMessage.class::isInstance)
                 .extracting(message -> ((UserMessage) message).singleText())
                 .contains("[Referenced document: Dictionary 'Malicious IPs' (uuid dict-uuid, /Security/Lookups). "
-                          + "Use document_info, read_document or document_documentation with its uuid to see it.]")
+                          + "Use document_info, read_document or read_documentation_tab with its uuid to see it.]")
                 .noneMatch(text -> text.equals("q1"));
     }
 

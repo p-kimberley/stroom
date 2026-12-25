@@ -142,7 +142,7 @@ public class ProposeSkillTool extends AbstractWorkspaceTool {
             ToolName.GET_INSTRUCTIONS.id(), ToolName.MEMORY.id(), ToolName.LS.id(), ToolName.FIND_SKILLS.id(),
             ToolName.CHECK_SKILL.id(), ToolName.PROPOSE_SKILL.id(), ToolName.LIST_DATA_SOURCES.id(),
             ToolName.DESCRIBE_DATA_SOURCE.id(), ToolName.READ_DOCUMENT.id(), ToolName.DOCUMENT_INFO.id(),
-            ToolName.DOCUMENT_DOCUMENTATION.id(), ToolName.FOLDER_CONTENTS.id(), ToolName.GET_CURRENT_DATE.id(),
+            ToolName.READ_DOCUMENTATION_TAB.id(), ToolName.FOLDER_CONTENTS.id(), ToolName.GET_CURRENT_DATE.id(),
             ToolName.GET_CURRENT_DATETIME.id(), ToolName.GET_CURRENT_TIME.id(), ToolName.GET_UTC_TIME_OFFSET.id(),
             ToolName.SEARCH_HISTORY.id(), ToolName.READ_TURN.id(), ToolName.VALIDATE_STROOMQL.id());
     private static final Set<String> NOT_PARAMETERS = Set.of("path", "out", "join", "on", "group_by", "select",

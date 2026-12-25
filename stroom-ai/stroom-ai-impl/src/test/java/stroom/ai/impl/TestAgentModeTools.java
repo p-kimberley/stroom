@@ -163,7 +163,7 @@ class TestAgentModeTools {
             Map.entry("search_events", false),
             Map.entry("document_info", false),
             Map.entry("read_document", false),
-            Map.entry("document_documentation", false),
+            Map.entry("read_documentation_tab", false),
             Map.entry("folder_contents", false),
             Map.entry("gantt_chart", false),
             // Only offers the user files to download: their click downloads them.

@@ -124,28 +124,6 @@
     }
   }
 
-## document_documentation {"uuid":"dictionary-uuid"}
-- audit: documentViewed(1, DocRef{type='Dictionary', uuid='dictionary-uuid', name='Test words'}, "Documentation read by the document_documentation tool")
-- event: AskStroomAi.viewDocument "Ask Stroom AI viewed Dictionary 'Test words' in chat 1"
-  ViewEventAction {
-    "objects" : [ {
-      "data" : [ {
-        "name" : "ChatId",
-        "value" : "1"
-      }, {
-        "name" : "Purpose",
-        "value" : "Documentation read by the document_documentation tool"
-      } ],
-      "id" : "dictionary-uuid",
-      "name" : "Test words",
-      "type" : "Dictionary"
-    } ],
-    "outcome" : {
-      "description" : "Documentation read by the document_documentation tool",
-      "success" : true
-    }
-  }
-
 ## document_info {"uuid":"xslt-uuid"}
 - audit: documentViewed(1, DocRef{type='XSLT', uuid='xslt-uuid', name='Test XSLT'}, "Described by the document_info tool")
 - event: AskStroomAi.viewDocument "Ask Stroom AI viewed XSLT 'Test XSLT' in chat 1"
@@ -817,6 +795,28 @@
     } ],
     "outcome" : {
       "description" : "Read by the read_document tool",
+      "success" : true
+    }
+  }
+
+## read_documentation_tab {"uuid":"dictionary-uuid"}
+- audit: documentViewed(1, DocRef{type='Dictionary', uuid='dictionary-uuid', name='Test words'}, "Documentation read by the read_documentation_tab tool")
+- event: AskStroomAi.viewDocument "Ask Stroom AI viewed Dictionary 'Test words' in chat 1"
+  ViewEventAction {
+    "objects" : [ {
+      "data" : [ {
+        "name" : "ChatId",
+        "value" : "1"
+      }, {
+        "name" : "Purpose",
+        "value" : "Documentation read by the read_documentation_tab tool"
+      } ],
+      "id" : "dictionary-uuid",
+      "name" : "Test words",
+      "type" : "Dictionary"
+    } ],
+    "outcome" : {
+      "description" : "Documentation read by the read_documentation_tab tool",
       "success" : true
     }
   }

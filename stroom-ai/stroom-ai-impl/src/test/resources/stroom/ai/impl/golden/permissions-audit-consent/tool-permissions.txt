@@ -180,7 +180,7 @@ Needs: View (document)
 - nothing: REFUSED or limited: You don't have permission to view this document.
 - admin: runs (the same as with everything)
 
-## document_documentation {"uuid":"dictionary-uuid"}
+## read_documentation_tab {"uuid":"dictionary-uuid"}
 Needs: View (document)
 - everything: runs: none
 - without View (document): REFUSED or limited: You don't have permission to view this document.

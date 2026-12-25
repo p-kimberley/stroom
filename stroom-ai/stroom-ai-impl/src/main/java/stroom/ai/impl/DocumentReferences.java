@@ -111,7 +111,7 @@ public class DocumentReferences {
         final String use = ExplorerConstants.isFolder(docRef)
                 ? "Use folder_contents with its uuid to see what is in it (its documents, and the streams, "
                   + "processor filters and tasks of its feeds and pipelines).]"
-                : "Use document_info, read_document or document_documentation with its uuid to see it.]";
+                : "Use document_info, read_document or read_documentation_tab with its uuid to see it.]";
         return new UserMessage("[Referenced document: " + DocumentReferenceContext.describe(docRef)
                                + " (uuid " + docRef.getUuid() + ", " + NullSafe.nonBlankStringElse(path, "/")
                                + "). " + use);

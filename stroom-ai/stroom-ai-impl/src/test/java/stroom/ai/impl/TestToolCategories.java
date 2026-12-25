@@ -36,13 +36,12 @@ class TestToolCategories {
 
     private static final Map<AiToolCategory, List<String>> EXPECTED = Map.of(
             AiToolCategory.CORE, List.of("ask_user", "check_instructions", "check_skill", "delete_file",
-                    "document_documentation",
                     "document_info",
                     "document_links", "find_in_content", "find_skills", "folder_contents", "gantt_chart",
                     "get_current_date",
                     "get_current_datetime", "get_current_time", "get_instructions", "get_utc_time_offset", "grep",
                     "instruction_evidence", "jq", "ls", "memory", "offer_downloads",
-                    "pipeline", "read_document", "read_file",
+                    "pipeline", "read_document", "read_documentation_tab", "read_file",
                     "read_turn", "run_skill", "str_replace",
                     "summarise_column", "table", "task_list", "wc", "write_file", "xpath"),
             AiToolCategory.SEARCH, List.of("activity_timeline", "compare_activity", "current_results",

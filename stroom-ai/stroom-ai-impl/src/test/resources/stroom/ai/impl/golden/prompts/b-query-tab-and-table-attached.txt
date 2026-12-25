@@ -79,12 +79,12 @@ Answer in short bullet points.
 
 
 === [2] USER ===
-[Referenced document: Dictionary 'Admin accounts' (uuid dict-uuid-1, /Security/Lookups). Use document_info, read_document or document_documentation with its uuid to see it.]
+[Referenced document: Dictionary 'Admin accounts' (uuid dict-uuid-1, /Security/Lookups). Use document_info, read_document or read_documentation_tab with its uuid to see it.]
 
 === [3] USER ===
 Which of these users are admins?
 
-[Attached tab: Query 'Failed logons' (unsaved changes), /Security/Queries (uuid query-uuid-1), showing its Query tab. Files: /tabs/2/query.stroomql (72 B). Its Documentation tab is as saved: read it with document_documentation if needed.
+[Attached tab: Query 'Failed logons' (unsaved changes), /Security/Queries (uuid query-uuid-1), showing its Query tab. Files: /tabs/2/query.stroomql (72 B). Its Documentation tab is as saved: read it with read_documentation_tab if needed.
 Tables of results shown:
 - 'Table' (2 row(s); not run yet; columns: UserId, Failures)
 The rows aren't in this snapshot. To get them, call current_results: it saves them as a workspace table under /tabs/results/ and gives its path and a profile, for the table tool. (/tabs/2/searches.json holds only the search requests behind the tables, not their rows.)

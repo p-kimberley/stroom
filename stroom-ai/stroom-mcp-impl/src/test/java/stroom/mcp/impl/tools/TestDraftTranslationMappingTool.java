@@ -2347,8 +2347,8 @@ class TestDraftTranslationMappingTool {
 
         assertThat(draft).doesNotContainKey("error");
         assertThat(world.asked).noneMatch(asked -> asked.startsWith(LONG_VALUES_QUESTION));
-        assertThat(String.valueOf(draft.get("notes"))).contains("is the user's to say",
-                "draft_translation_mapping with build= asks");
+        assertThat(String.valueOf(draft.get("notes"))).contains("asked in draft_translation_mapping's own form "
+                                                                + "(with build=)", "don't ask the user yourself");
     }
 
     @Test

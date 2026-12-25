@@ -53,11 +53,13 @@ public final class JsonStringValues {
     /// What to do about them.
     public static final String NUL_STRINGS_NOTE = "nul_strings_note";
 
-    /// What the notes say of the user's choice until it is made: the draft asks it.
-    public static final String CHOICE_ASKED = "Keeping them whole or cutting them is the user's to say: "
-                                              + "draft_translation_mapping with build= asks (long_values=whole or "
-                                              + "cut) and records the choice, which stepping and processing "
-                                              + "follow; kept whole, create_pipeline raises the pipeline's "
+    /// What the notes say of the user's choice until it is made: the draft asks it in its own form, so the agent
+    /// doesn't (told only that the choice was the user's, it asked them in a form of its own before the draft).
+    public static final String CHOICE_ASKED = "Whether to keep them whole or cut them is asked in "
+                                              + "draft_translation_mapping's own form (with build=): don't ask the "
+                                              + "user yourself. The draft records the choice (long_values=whole or "
+                                              + "cut), which stepping and processing follow; kept whole, "
+                                              + "create_pipeline raises the pipeline's "
                                               + "jsonParser.stringTruncateLength past the longest value.";
 
     static final int MOST_REPORTED = 5;

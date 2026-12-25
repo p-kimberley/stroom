@@ -76,6 +76,11 @@ class TestJsonStringValues {
                 .contains("cap the field in the mapping")
                 .contains(JsonStringValues.CHOICE_ASKED)
                 .contains("Leave maxStringLength alone");
+        // The draft's own form asks the choice: the agent told only that it is the user's asked it in a form of its
+        // own before the draft.
+        assertThat((String) profile.get(JsonStringValues.LONG_STRINGS_NOTE))
+                .contains("asked in draft_translation_mapping's own form", "don't ask the user yourself")
+                .doesNotContain("is the user's to say");
         assertThat(profile).doesNotContainKey(JsonStringValues.NUL_STRINGS);
     }
 

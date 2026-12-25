@@ -12312,8 +12312,8 @@ fragment wrapper (`FragmentWrappers`).
   to 5 fields: `field` as a dotted path with `[]` for array items, `length`, `record`), which it cuts with a
   Warning, and the fields holding a NUL (`nul_strings`), which Stroom's XML writer takes for its escape switch
   (`preventEscapeSwitching` false by default), writing the text after it unescaped. Each comes with a note
-  (`long_strings_note`: the choice, whole or cut, is the user's, which `draft_translation_mapping` asks and records
-  (`long_values`); raise `jsonParser.stringTruncateLength` or cap the field in the mapping, leave `maxStringLength`
+  (`long_strings_note`: the choice, whole or cut, is the user's, which `draft_translation_mapping` asks in its own form
+  and records (`long_values`), so the agent doesn't ask it itself; raise `jsonParser.stringTruncateLength` or cap the field in the mapping, leave `maxStringLength`
   alone; `nul_strings_note`: `transform: strip_control`), which `draft_translation_mapping` adds to its `notes`
   (replaced by the choice once made: `askNote`, `wholeNote`, `cutNote`). Otherwise, e.g., audit mail bodies of 20,000 to 46,000 characters are cut with a Warning, an agent may lower
   `maxStringLength` instead (every body an Error), and NULs in them leave `&nbsp;` and a form feed unescaped

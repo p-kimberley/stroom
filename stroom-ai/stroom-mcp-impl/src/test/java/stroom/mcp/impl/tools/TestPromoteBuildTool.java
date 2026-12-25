@@ -1649,8 +1649,9 @@ class TestPromoteBuildTool {
                                                                    + "working copy, backed up first)\n"
                                                                    + "├── ACME-Events (documentation)\n"
                                                                    + "└── ACME-Events (pipeline)\n```\n\n"
-                                                                   + "Folders:\n\n- [System/Feeds/Acme](?action=open-doc&"
-                                                                   + "docType=Folder&docUuid=folder-2)")
+                                                                   + "Folders:\n\n- [System/Feeds/Acme]("
+                                                                   + "?action=open-doc&docType=Folder&"
+                                                                   + "docUuid=folder-2)")
                 .contains("#### Updated in place\n\n- [documentation ACME notes](")
                 .doesNotContain("- **[", "#### Folders");
         assertThat(promoted.get("promoted")).asList().contains(
@@ -1858,7 +1859,8 @@ class TestPromoteBuildTool {
         // folders and the tidy-up not listed again under it.
         assertThat(user.forms().getLast().get("details")).isEqualTo(Map.of());
         assertThat(user.seen().getLast())
-                .contains("#### Where the build's documents will go\n\n```\nSystem/Feeds/Acme/\n", "Folders:\n\n- [System/Feeds/Acme](")
+                .contains("#### Where the build's documents will go\n\n```\nSystem/Feeds/Acme/\n",
+                        "Folders:\n\n- [System/Feeds/Acme](")
                 .contains("Tidy-up after promotion (you can untick it in the approval):")
                 .doesNotContain("as listed in the chat", "as shown in the chat");
         final Map<String, Object> fields = asMap(user.schemas().getLast().get("properties"));
@@ -2252,8 +2254,8 @@ class TestPromoteBuildTool {
 
     @Test
     void thePromotionsClosingSaysItsFiltersAreOffOnlyWhereItMadeSome() {
-        assertThat(PromoteBuildTool.closing("bb", true)).contains("\"Build 'bb' is promoted. Its processing filters are "
-                                                                 + "turned off until you enable them");
+        assertThat(PromoteBuildTool.closing("bb", true)).contains("\"Build 'bb' is promoted. Its processing "
+                                                                 + "filters are turned off until you enable them");
         assertThat(PromoteBuildTool.closing("bb", false)).contains("\"Build 'bb' is promoted. The steps above say what "
                                                                   + "to do next.\"")
                 .doesNotContain("filters are turned off");
@@ -2713,8 +2715,9 @@ class TestPromoteBuildTool {
         assertThat(user.chat()).hasSize(2);
         assertThat(user.chat().getFirst()).startsWith("table: ### Promote the build\n\nPromoting build '" + BUILD
                                                       + "' moves its documents")
-                .contains("#### Where the build's documents will go\n\n```\nSystem/Feeds/Acme/\n", "Folders:\n\n- [System/Feeds/Acme](",
-                        "Test feed 'ACME-MCP-TEST':", "Test index 'ACME-INDEX-MCP-TEST':")
+                .contains("#### Where the build's documents will go\n\n```\nSystem/Feeds/Acme/\n",
+                        "Folders:\n\n- [System/Feeds/Acme](", "Test feed 'ACME-MCP-TEST':",
+                        "Test index 'ACME-INDEX-MCP-TEST':")
                 // Each once: in the layout, not listed again under it.
                 .doesNotContain("#### Tidy-up")
                 .doesNotContain("as shown in the chat", "as listed in the chat");
@@ -2760,7 +2763,8 @@ class TestPromoteBuildTool {
 
         assertThat(stopped).containsEntry("status", "needs_showing").doesNotContainKey("review_id");
         assertThat(String.valueOf(stopped.get("table"))).startsWith("### Promote the build\n\n")
-                .contains("```\nSystem/Feeds/Acme/\n", "Folders:\n\n- [System/Feeds/Acme](", "Test feed 'ACME-MCP-TEST':");
+                .contains("```\nSystem/Feeds/Acme/\n", "Folders:\n\n- [System/Feeds/Acme](",
+                        "Test feed 'ACME-MCP-TEST':");
         assertThat(user.shown()).isEmpty();
         Mockito.verify(metaService, Mockito.never()).updateStatus(any(FindMetaCriteria.class), any(), any());
 

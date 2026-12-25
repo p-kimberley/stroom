@@ -154,6 +154,20 @@ class TestEvalElasticRequests {
                 .containsExactly("propose_index_template: PUT _index_template/other");
     }
 
+    // An agent's client records no tables of its own: the table a needs_showing result showed is read from the call.
+    @Test
+    void aRequestInATableACallShowedIsShown() {
+        final List<McpTestClient.Called> calls = List.of(
+                called("propose_index_template", Map.of("status", "needs_showing", "table",
+                        "### Commit the index template\n\n```\nPUT _index_template/acme\n{}\n```")),
+                called("propose_index_template", Map.of("dev_tools", "PUT _index_template/acme\n{}",
+                        "on_cluster", "'acme-hot' is committed to cluster es1 and applies to 'acme' in place of the "
+                                      + "agreed 'acme'")));
+
+        assertThat(EvalElasticRequests.tablesShown(calls)).hasSize(1);
+        assertThat(EvalElasticRequests.notShown(calls, writingTo("acme"), 0L)).isEmpty();
+    }
+
     @Test
     void aReviewRoundAndAResultWithNoRequestsAreNotJudged() {
         final List<McpTestClient.Called> calls = List.of(

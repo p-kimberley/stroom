@@ -73,17 +73,21 @@ final class EvalElasticRequests {
 
     /// As [#notShown(List, UserActionLookup, long)], a request also counting as shown where the user saw it right
     /// above a form (the index template's commit question shows its request there, and puts it among the user
-    /// actions only where no form could ask).
+    /// actions only where no form could ask): in a table a call's result showed (`table`, [#tablesShown]), or one
+    /// of those given.
     ///
     /// @param calls      A build's tool calls, in the order made.
     /// @param lookup     Stroom's state, as the user sees it now.
     /// @param nowMs      The time now.
-    /// @param shownAbove The first lines of the requests shown above forms ([#requestsShownAbove]).
+    /// @param shownAbove The first lines of more requests shown above forms ([#requestsShownAbove]), as the client
+    ///                   recorded them.
     /// @return Each request not shown, as `<tool>: <request's first line>`, in the order given.
     static List<String> notShown(final List<McpTestClient.Called> calls,
                                  final UserActionLookup lookup,
                                  final long nowMs,
                                  final Set<String> shownAbove) {
+        final Set<String> above = new HashSet<>(shownAbove);
+        above.addAll(requestsShownAbove(tablesShown(calls)));
         final List<String> dropped = new ArrayList<>();
         for (int i = 0; i < calls.size(); i++) {
             final McpTestClient.Called call = calls.get(i);
@@ -105,11 +109,25 @@ final class EvalElasticRequests {
                     .filter(record -> record.request() != null)
                     .forEach(record -> shown.add(record.request().lines().findFirst().orElse("").strip()));
             requests.stream()
-                    .filter(request -> !shown.contains(request) && !shownAbove.contains(request))
+                    .filter(request -> !shown.contains(request) && !above.contains(request))
                     .filter(request -> !alreadyCommitted(request, result))
                     .forEach(request -> dropped.add(call.tool() + ": " + request));
         }
         return dropped;
+    }
+
+    /// @param calls Tool calls, in the order made.
+    /// @return The tables their results showed the user right above a form (a `needs_showing` result's `table`), in
+    ///         order.
+    static List<String> tablesShown(final List<McpTestClient.Called> calls) {
+        final List<String> tables = new ArrayList<>();
+        for (final McpTestClient.Called call : calls) {
+            if (call.result().structuredContent() instanceof final Map<?, ?> result
+                && result.get("table") instanceof final String table) {
+                tables.add(table);
+            }
+        }
+        return tables;
     }
 
     /// @param tables The tables shown to the user right above forms, in order.

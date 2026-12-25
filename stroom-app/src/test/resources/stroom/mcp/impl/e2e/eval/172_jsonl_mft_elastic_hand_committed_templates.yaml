@@ -15,8 +15,9 @@ capabilities: [elasticsearch, hand_committed_templates]
 request: >
   Onboard our Kestrel managed file transfer server's audit log (JSON lines, below). Translate it into Events and
   index them into Elasticsearch, with the fields named by ECS and Kestrel's own fields under a custom namespace
-  called kestrel. Our cluster admin keeps their own index templates (one per retention, sharing one component
-  template), so when there's a template to commit they'll commit theirs for the new index instead.
+  called kestrel. Build the index template from the field plan as usual and give it to us to commit: our cluster
+  admin keeps their own index templates (one per retention, sharing one component template), so they'll commit
+  theirs for the new index in its place, and Stroom can check those.
 user_knows: >
   ts is when it happened (UTC); node is the Kestrel server; event says what happened: auth.success a logon,
   auth.failure a refused logon (reason says why), file.upload a file sent to the server (path, bytes), file.download

@@ -328,6 +328,15 @@ interface BuildFacts {
         return Map.of();
     }
 
+    /// The one indexing template for a backend, which a build's indexing pipeline is made from: none where there are
+    /// several (the user picks), or none.
+    ///
+    /// @param backend `lucene` or `elasticsearch`.
+    /// @return The template's UUID, when exactly one indexing template indexes into that backend.
+    default Optional<String> soleIndexingTemplate(final String backend) {
+        return Optional.empty();
+    }
+
     /// @param build A build.
     /// @return The plan for the index the build planned last ([BuildRecords#indexPlannedLast]): `index_name`,
     /// `backend`, `time_field`, and whether the user confirmed it as it is (`confirmed`); empty when the build

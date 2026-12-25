@@ -141,24 +141,25 @@ public class GrepTool extends AbstractWorkspaceTool {
             if (asRegex != null) {
                 // Otherwise patterns such as `a|b` are sent again and again without regex, each time matching nothing.
                 found = search(workspace, files, asRegex, temp, maxResults, limits(context).getMaxCharsPerRead());
-                note = "Nothing matched the pattern as literal text, so it was searched for as a regular "
-                       + "expression (give regex: false to search for the text alone).\n";
+                // Said after the result: put first, it was mistaken for the result and the output read again.
+                note = "\n(Nothing matched the pattern as literal text, so it was searched for as a regular "
+                       + "expression: give regex: false to search for the text alone.)";
             }
             if (temp != null) {
                 workspace.write(out, temp, found.sourceDocUuid());
-                return ToolResult.text(note + "Wrote " + found.matches() + " matching line(s) to " + out + "."
+                return ToolResult.text("Wrote " + found.matches() + " matching line(s) to " + out + "."
                                        + (found.matches() == 0
                         ? literalNote(pattern, asRegex)
-                        : ""));
+                        : "") + note);
             }
             if (found.matches() == 0) {
-                return ToolResult.text(note + "No lines match." + literalNote(pattern, asRegex));
+                return ToolResult.text("No lines match." + literalNote(pattern, asRegex) + note);
             }
             final int shown = (int) found.shown().lines().count();
-            return ToolResult.text(note + found.shown().strip() + (found.matches() > shown
+            return ToolResult.text(found.shown().strip() + (found.matches() > shown
                     ? "\n(" + found.matches() + " matching lines in all; " + (found.matches() - shown) + " not "
                       + "shown. Give out to write them all to a file.)"
-                    : ""));
+                    : "") + note);
         } finally {
             if (temp != null) {
                 ChatWorkspace.deleteQuietly(temp);

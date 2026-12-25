@@ -16,9 +16,11 @@
 
 package stroom.mcp.impl.tools;
 
+import stroom.ai.impl.tools.ToolRefusal;
 import stroom.ai.impl.tools.processing.MergedPipeline;
 import stroom.ai.impl.workspace.ToolTimeoutException;
 import stroom.docref.DocRef;
+import stroom.pipeline.shared.data.PipelineDataBuilder;
 import stroom.pipeline.shared.stepping.StepLocation;
 
 import org.junit.jupiter.api.Test;
@@ -29,6 +31,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// The records stepped spread over the sample streams, as the documentation's Field mapping, build_translation_xslt's
 /// field_mapping and the other tools that read a pipeline's outputs over a sample step them.
@@ -37,6 +40,33 @@ class TestPipelineStepping {
     private static final String AN_EVENT = "<Events xmlns=\"event-logging:3\"><Event/></Events>";
 
     private final SteppingWorld world = new SteppingWorld();
+
+    @Test
+    void steppingATemplateTheBuildsPipelineInheritsFromIsRefusedNamingThePipeline() {
+        // The template (and the template's own template) runs without the build's code: what it gives reads as the
+        // build's, yet says nothing about it.
+        world.pipeline("grand", "Base", null, new PipelineDataBuilder());
+        world.pipeline(SteppingWorld.TEMPLATE, "Event Data (Text)", "grand",
+                new PipelineDataBuilder());
+        Mockito.when(world.plan.currentBuild(Mockito.any())).thenReturn(Optional.of("acme"));
+        Mockito.when(world.guard.folderContents("acme")).thenReturn(List.of(
+                new WriteGuard.BuildDoc("XSLT", "x", "ACME", List.of(), "p", null),
+                new WriteGuard.BuildDoc("Pipeline", SteppingWorld.UUID, "ACME", List.of(), "p", null)));
+        final PipelineStepping stepping = world.stepping();
+
+        for (final String template : List.of(SteppingWorld.TEMPLATE, "grand")) {
+            assertThatThrownBy(() -> stepping.refuseTemplateOfBuildPipeline(world.context(), template))
+                    .isInstanceOf(ToolRefusal.class)
+                    .hasMessageContaining("is a template the pipeline 'ACME' of build 'acme' inherits from")
+                    .hasMessageContaining("pipeline_uuid=" + SteppingWorld.UUID);
+        }
+        // The build's own pipeline, and a pipeline it doesn't inherit from, step as before.
+        stepping.refuseTemplateOfBuildPipeline(world.context(), SteppingWorld.UUID);
+        stepping.refuseTemplateOfBuildPipeline(world.context(), "elsewhere");
+        // With no build in the session, nothing is refused.
+        Mockito.when(world.plan.currentBuild(Mockito.any())).thenReturn(Optional.empty());
+        stepping.refuseTemplateOfBuildPipeline(world.context(), SteppingWorld.TEMPLATE);
+    }
 
     @Test
     void aGroupsOutputsAreOfItsOwnRecordsThosePassedOverSteppedPastAndCounted() {

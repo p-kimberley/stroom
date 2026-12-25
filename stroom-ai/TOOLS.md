@@ -1215,8 +1215,9 @@ Core · read-only · Classes: `GrepTool`, `SafePattern`
 Finds the lines of a workspace file, or of every file in a directory (at most 100; named with or without its
 trailing slash: not "There is no file" for `/outputs/turn-49169`), that contain some text, matched
 literally unless `regex` is true. When nothing matches literally, `regex` wasn't given and the text looks like a
-regular expression (e.g. `a|b`), it is searched again as one and the result says so: agents sent such patterns
-again and again without `regex`, each time matching nothing. With `regex=false` given, it isn't retried, but a miss
+regular expression (e.g. `a|b`), it is searched again as one and the result says so, after the lines found (put
+first, the note was taken for the result and the output read again): agents sent such patterns again and again
+without `regex`, each time matching nothing. With `regex=false` given, it isn't retried, but a miss
 notes that the pattern looks like a regular expression.
 
 * **Arguments**: `path`, `pattern` (required); `regex`; `ignore_case`; `limit` (default 50, at most the lines
@@ -7809,6 +7810,10 @@ promotion and returns the plan's `next`. A build's pipeline whose parser reads t
 sample's field separators need, is refused before it is stepped, with create_pipeline's message
 (`PipelineWrites.refuseMissingReaders`): stepped so, every record reads as fused fields.
 stroom_check and sample_check apply the readers themselves, so they don't refuse.
+A pipeline that a pipeline of the session's current build inherits from (its template, or the template's own) is
+refused, naming the build's pipeline to step instead (`PipelineStepping.refuseTemplateOfBuildPipeline`): the
+template runs without the build's code, so what it gives reads as the build's yet says nothing about it.
+step_pipeline and step_records refuse it too.
 
 * **Arguments**: `pipeline_uuid`, `stream_ids` (required, at least one); `draft_code` (unsaved code for an element,
   a source type group's draft among them, above); `max_records` (at least 1; at most 500, the default); `records_per_stream`
@@ -11672,6 +11677,9 @@ second index).
 * **Notes**: the cluster defaults to the one every existing Elastic Index doc uses, said in the form (not
   refused for want of both where the plan names the index and every doc uses one cluster). A name the user
   changes in the form goes to the build's indexing pipelines writing to the one proposed (`BuildIndexes.setIndexName`).
+  A name typed in the form is checked for its version as the one offered was: an earlier version in use is refused
+  (`Nothing was made: '<name>', typed in the form, is in use (...)`), and the call made again offers the next free
+  one.
   The test is Stroom's connection test of the cluster, as its Test Connection button runs it; it doesn't look for
   the index, which a new one won't have yet. Lucene fields are listed and added through Stroom's index service
   (`IndexResource.findFields`, `addField`), only on the build's own index (`WriteGuard.checkInBuild`).
@@ -12059,7 +12067,9 @@ with no searches; nothing is marked verified.
   XSLT); `exact` (`{field, value}` each, `expected` compared with the
   Events' count); `time_range` (`{field, from, to, expected}`); `retries` (0 to 20, default 6); `searches` (`{field, condition, value, expected}`,
   conditions as a dashboard's, default EQUALS); `pipeline_uuid`; `checks` (default true).
-* **Returns**: `dashboard` (`uuid`, `name`, `saved`, `link` when saved, and the design), `passed`, `checks` (each
+* **Returns**: `dashboard` (`uuid`, `name`, `saved`, `link` when saved, and the design; `rows_shown` when the
+  documents searched outnumber the rows its table keeps, 1,000, so the user doesn't count the rows shown),
+  `passed`, `checks` (each
   with `check`, `pass`, `returned` or `parts`, `errors`, `notes`, `sample`, `trace`, or `checked: earlier in this
   session`; `notes` holds Stroom's warnings that it cut a string past its most characters in the results, 1,000 by
   default, the first 3, which never fail a check: they say how a value is shown, while any other error fails it),

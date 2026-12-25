@@ -356,10 +356,11 @@ class TestWorkspaceTools {
         // A literal miss that looks like a regular expression is searched for as one, saying so (else `a|b` may be
         // sent again and again without regex, each time matching nothing).
         assertThat(run(tool, "{\"path\":\"/outputs/events.log\",\"pattern\":\"event 10 |event 20 \"}"))
-                .startsWith("Nothing matched the pattern as literal text, so it was searched for as a regular "
-                            + "expression")
-                .contains("10: INFO event 10")
-                .contains("20: INFO event 20");
+                .startsWith("10: INFO event 10")
+                .contains("20: INFO event 20")
+                // Said after the result, so the note isn't taken for it.
+                .endsWith("(Nothing matched the pattern as literal text, so it was searched for as a regular "
+                          + "expression: give regex: false to search for the text alone.)");
         assertThat(run(tool, "{\"path\":\"/outputs/events.log\",\"pattern\":\"event 10 |event 20 \","
                              + "\"out\":\"/outputs/both.log\"}"))
                 .contains("Wrote 2 matching line(s) to /outputs/both.log.");
@@ -371,7 +372,7 @@ class TestWorkspaceTools {
                 .contains("regex: true");
         // One that matches nothing either way says so once.
         assertThat(run(tool, "{\"path\":\"/outputs/events.log\",\"pattern\":\"nothing|none\"}"))
-                .endsWith("No lines match.");
+                .startsWith("No lines match.\n(Nothing matched the pattern as literal text");
         // One that isn't a valid regular expression stays a literal miss.
         assertThat(run(tool, "{\"path\":\"/outputs/events.log\",\"pattern\":\"[unclosed|x\"}"))
                 .startsWith("No lines match. The pattern was searched for as literal text");

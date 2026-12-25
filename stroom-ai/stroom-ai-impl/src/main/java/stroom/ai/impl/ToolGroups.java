@@ -17,6 +17,7 @@
 package stroom.ai.impl;
 
 
+import stroom.ai.impl.tools.ToolName;
 import stroom.ai.shared.AiChatMessage;
 import stroom.ai.shared.AiMessageType;
 import stroom.util.json.JsonUtil;
@@ -311,6 +312,7 @@ final class ToolGroups {
 
     /// The groups that are on in each chat: those the model turned on, or called a tool of, in the chat's
     /// latest [#QUESTIONS_KEPT] questions (the one being answered and the one before), and those turned on since.
+    /// While a build is open (started in the chat and not promoted since), every question since it started counts.
     /// A group the chat stops using goes off again, so a long chat isn't sent the definitions of every group it
     /// has ever used. They are worked out from the chat's tool calls as each run starts, so any node finds the
     /// same, e.g. after Stroom restarts; the model, seeing it used them, carries on as if they were on.
@@ -321,6 +323,8 @@ final class ToolGroups {
         private static final int MAX_CHATS = 10_000;
         /// How many of a chat's latest questions keep on the groups they used.
         static final int QUESTIONS_KEPT = 2;
+        /// How many of a chat's latest questions are read for the start of a build still open.
+        static final int MAX_QUESTIONS_READ = 50;
 
         private final Provider<AiDao> aiDaoProvider;
 
@@ -360,9 +364,11 @@ final class ToolGroups {
             activeByChat.computeIfAbsent(chatId, key -> new HashSet<>()).add(group);
         }
 
-        // The groups the chat's latest questions turned on, or called a tool of.
+        // The groups the chat's latest questions turned on, or called a tool of: while a build is open, every question
+        // since it started (start_build or start_onboarding, with no promote_build since), as a build that went quiet
+        // for a few questions would otherwise lose its tools and turn them on again.
         private Set<String> usedRecently(final int chatId, final Function<String, Optional<String>> groupOf) {
-            // Only the text of the latest questions' calls is read, not every message of the chat.
+            // Only the text of the questions' calls is read, newest question first, not every message of the chat.
             final AiDao aiDao = aiDaoProvider.get();
             final List<AiChatMessage> heads = aiDao.getMessageHeads(chatId);
             final List<Integer> questions = heads.stream()
@@ -370,22 +376,63 @@ final class ToolGroups {
                     .map(AiChatMessage::getTurnId)
                     .distinct()
                     .toList();
-            final Set<Integer> recent = Set.copyOf(questions.subList(
-                    Math.max(0, questions.size() - QUESTIONS_KEPT), questions.size()));
-            final List<Integer> recentCalls = heads.stream()
+            final Set<String> kept = new HashSet<>();
+            final Set<String> sinceBuildStarted = new HashSet<>();
+            final int oldest = Math.max(0, questions.size() - MAX_QUESTIONS_READ);
+            for (int i = questions.size() - 1; i >= oldest; i--) {
+                final int question = questions.get(i);
+                final List<String> tools = calledIn(aiDao, chatId, heads, question);
+                final Set<String> used = groupsOf(tools, groupOf);
+                final boolean latest = i >= questions.size() - QUESTIONS_KEPT;
+                if (latest) {
+                    kept.addAll(used);
+                }
+                sinceBuildStarted.addAll(used);
+                if (tools.contains(ToolName.PROMOTE_BUILD.id())) {
+                    // The build promoted (or one before it): only the latest questions count.
+                    return kept;
+                }
+                if (tools.contains(ToolName.START_BUILD.id()) || tools.contains(ToolName.START_ONBOARDING.id())) {
+                    return sinceBuildStarted;
+                }
+            }
+            return kept;
+        }
+
+        // The tools a question called, in order.
+        private static List<String> calledIn(final AiDao aiDao,
+                                             final int chatId,
+                                             final List<AiChatMessage> heads,
+                                             final int question) {
+            final List<Integer> calls = heads.stream()
                     .filter(message -> message.getMessageType() == AiMessageType.TOOL_CALL
-                                       && recent.contains(message.getTurnId()))
+                                       && message.getTurnId() == question)
                     .map(AiChatMessage::getId)
                     .toList();
-            final Set<String> used = new HashSet<>();
-            for (final AiChatMessage message : aiDao.getMessagesById(chatId, recentCalls)) {
-                if (message.getMessageType() == AiMessageType.TOOL_CALL && recent.contains(message.getTurnId())) {
+            if (calls.isEmpty()) {
+                return List.of();
+            }
+            final List<String> tools = new ArrayList<>();
+            for (final AiChatMessage message : aiDao.getMessagesById(chatId, calls)) {
+                if (message.getMessageType() == AiMessageType.TOOL_CALL && message.getTurnId() == question) {
                     final String tool = toolName(message.getMessage());
-                    if (isActivationTool(tool)) {
-                        used.add(tool.substring(ACTIVATE_PREFIX.length()));
-                    } else if (tool != null) {
-                        groupOf.apply(tool).ifPresent(used::add);
+                    if (tool != null) {
+                        tools.add(tool);
                     }
+                }
+            }
+            return tools;
+        }
+
+        // The groups the tools are in, or turned on.
+        private static Set<String> groupsOf(final List<String> tools,
+                                            final Function<String, Optional<String>> groupOf) {
+            final Set<String> used = new HashSet<>();
+            for (final String tool : tools) {
+                if (isActivationTool(tool)) {
+                    used.add(tool.substring(ACTIVATE_PREFIX.length()));
+                } else {
+                    groupOf.apply(tool).ifPresent(used::add);
                 }
             }
             return used;

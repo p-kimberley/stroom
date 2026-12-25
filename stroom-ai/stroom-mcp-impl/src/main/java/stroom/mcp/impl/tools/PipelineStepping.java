@@ -51,6 +51,7 @@ import stroom.meta.shared.MetaRow;
 import stroom.meta.shared.Status;
 import stroom.pipeline.factory.ElementRegistry;
 import stroom.pipeline.factory.ElementRegistryFactory;
+import stroom.pipeline.shared.PipelineDoc;
 import stroom.pipeline.shared.XsltDoc;
 import stroom.pipeline.shared.data.PipelineElementType;
 import stroom.pipeline.shared.data.PipelinePropertyType;
@@ -96,6 +97,8 @@ import java.util.function.Supplier;
 class PipelineStepping {
 
     private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(PipelineStepping.class);
+    // How many pipelines up the inheritance a stepped pipeline is looked for among a build pipeline's templates.
+    private static final int MAX_TEMPLATE_DEPTH = 10;
 
     /// The most records one call steps.
     static final int MAX_SAMPLE_RECORDS = EventLocations.MAX_RECORDS;
@@ -197,6 +200,50 @@ class PipelineStepping {
             throw new ToolRefusal("You don't have permission to step pipelines (Stepping), so nothing can be "
                                   + "stepped.");
         }
+    }
+
+    /// Refuses stepping a pipeline the current build's own pipeline inherits from (its template, or the template's
+    /// own template), naming the build's pipeline: the template runs without the build's code, so what it gives says
+    /// nothing about the build, yet reads as if it did.
+    ///
+    /// @param context      The call's context.
+    /// @param pipelineUuid The pipeline to step.
+    /// @throws ToolRefusal if a pipeline of the session's current build inherits from it.
+    void refuseTemplateOfBuildPipeline(final ToolCallContext context, final String pipelineUuid) {
+        final Optional<String> build = plan.currentBuild(context);
+        if (build.isEmpty() || plan.buildOf(new DocRef(PipelineDoc.TYPE, pipelineUuid)).isPresent()) {
+            return;
+        }
+        final PipelineDocs docs = new PipelineDocs(documentAccess);
+        for (final WriteGuard.BuildDoc own : guard.folderContents(build.get())) {
+            if (PipelineDoc.TYPE.equals(own.type()) && templatesOf(docs, own.uuid()).contains(pipelineUuid)) {
+                throw new ToolRefusal("Nothing was stepped: pipeline " + pipelineUuid + " is a template the "
+                                      + "pipeline '" + own.name() + "' of build '" + build.get() + "' inherits from, "
+                                      + "so stepping it runs without the build's own code. Step '" + own.name()
+                                      + "' instead (pipeline_uuid=" + own.uuid() + ").");
+            }
+        }
+    }
+
+    // The pipelines a pipeline inherits from, nearest first; as far as can be read.
+    private static List<String> templatesOf(final PipelineDocs docs, final String pipelineUuid) {
+        final List<String> templates = new ArrayList<>();
+        String at = pipelineUuid;
+        while (at != null && templates.size() < MAX_TEMPLATE_DEPTH) {
+            final String parent;
+            try {
+                parent = NullSafe.get(docs.read(at).getParentPipeline(), DocRef::getUuid);
+            } catch (final RuntimeException e) {
+                LOGGER.debug(() -> LogUtil.message("Pipeline {} unreadable: {}", pipelineUuid, e.getMessage()), e);
+                break;
+            }
+            if (parent == null || templates.contains(parent)) {
+                break;
+            }
+            templates.add(parent);
+            at = parent;
+        }
+        return templates;
     }
 
     /// Refuses draft XSLT that check_xslt rejects, with its reasons. Stepping would otherwise report the symptom

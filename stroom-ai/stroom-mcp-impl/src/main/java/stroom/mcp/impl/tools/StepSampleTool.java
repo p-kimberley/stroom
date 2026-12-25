@@ -239,6 +239,7 @@ class StepSampleTool extends AbstractBuiltInTool {
             final Integer maxRecords = atLeastOne(call, MAX_RECORDS_ARG);
             final Integer recordsPerStream = atLeastOne(call, RECORDS_PER_STREAM_ARG);
             final Map<String, String> draftCode = PipelineStepping.draftCode(call, DRAFT_CODE_ARG);
+            stepping.refuseTemplateOfBuildPipeline(context, pipelineUuid);
             return JsonResults.of(stepSample(call, context, pipelineUuid, streamIds, draftCode, maxRecords,
                     recordsPerStream));
         } catch (final ToolRefusal e) {

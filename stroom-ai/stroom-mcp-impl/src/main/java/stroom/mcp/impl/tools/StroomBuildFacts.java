@@ -141,6 +141,9 @@ class StroomBuildFacts implements BuildFacts {
     // What a stream costs to read, and the catalogue's reading budget, for the survey's streams the plan names; none
     // in tests that make the facts themselves (no budget).
     private Provider<SampleStreamTexts> sampleStreamTexts;
+    // The template pipelines, for the indexing template a build's indexing pipeline is made from; none in tests that
+    // make the facts themselves.
+    private Provider<PipelineTemplates> templatesProvider;
 
     @Inject
     StroomBuildFacts(final WriteGuard guard,
@@ -225,6 +228,30 @@ class StroomBuildFacts implements BuildFacts {
     @Inject
     void setInputDigests(final Provider<InputDigests> inputs) {
         this.inputsProvider = inputs;
+    }
+
+    /// The template pipelines a build's pipelines are made from (set by injection; none in tests that make the facts
+    /// themselves, where no template is named).
+    ///
+    /// @param templates The template pipelines.
+    @Inject
+    void setPipelineTemplates(final Provider<PipelineTemplates> templates) {
+        this.templatesProvider = templates;
+    }
+
+    @Override
+    public Optional<String> soleIndexingTemplate(final String backend) {
+        if (templatesProvider == null || backend == null) {
+            return Optional.empty();
+        }
+        final List<String> uuids = JsonValues.maps(templatesProvider.get().find("indexing").get("candidates"))
+                .stream()
+                .filter(candidate -> backend.equals(candidate.get("backend")))
+                .map(candidate -> String.valueOf(candidate.get("uuid")))
+                .toList();
+        return uuids.size() == 1
+                ? Optional.of(uuids.getFirst())
+                : Optional.empty();
     }
 
     @Override

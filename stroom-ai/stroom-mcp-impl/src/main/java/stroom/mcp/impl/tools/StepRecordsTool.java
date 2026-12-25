@@ -268,6 +268,7 @@ class StepRecordsTool extends AbstractBuiltInTool {
                                     final List<Location> locations,
                                     final Map<String, String> draftCode) {
         stepping.checkCanStep();
+        stepping.refuseTemplateOfBuildPipeline(context, pipelineUuid);
         final String childType = PipelineStepping.childType(call);
         stepping.checkDrafts(call, context, pipelineUuid, draftCode);
         final List<Location> stepped = inStreamOrder(locations.subList(0, Math.min(locations.size(),

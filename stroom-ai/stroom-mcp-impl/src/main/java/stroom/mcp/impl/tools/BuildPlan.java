@@ -1603,11 +1603,22 @@ public class BuildPlan {
                     .map(BuildPlan::uuid)
                     .findFirst()
                     .orElse(null);
-            final List<Map<String, Object>> indexDocs = new ArrayList<>(of(byType, "Index"));
-            indexDocs.addAll(of(byType, "ElasticIndex"));
-            index = indexDocs.size() == 1
-                    ? Map.of("index_uuid", uuid(indexDocs.getFirst()))
-                    : Map.of();
+            final List<Map<String, Object>> lucene = of(byType, "Index");
+            final List<Map<String, Object>> elastic = of(byType, "ElasticIndex");
+            final Map<String, Object> indexMade = new LinkedHashMap<>();
+            if (lucene.size() + elastic.size() == 1) {
+                final String backend = lucene.isEmpty()
+                        ? "elasticsearch"
+                        : "lucene";
+                indexMade.put("index_uuid", uuid(lucene.isEmpty()
+                        ? elastic.getFirst()
+                        : lucene.getFirst()));
+                indexMade.put("backend", backend);
+                // The one template for the backend named, as the agent otherwise re-reads find_pipeline_templates for
+                // the right one.
+                facts.soleIndexingTemplate(backend).ifPresent(template -> indexMade.put("template_uuid", template));
+            }
+            index = indexMade;
         } else if ("pipeline".equals(nextStep) && existing && translation.isEmpty() && copies.isEmpty()) {
             // The feed's next version, its translation written anew (told to find the best template, the agent could
             // offer copying the current version or a pipeline unlike it, leaving the user to ask why).
@@ -2242,7 +2253,13 @@ public class BuildPlan {
                                     args.editedXslt(), "<the indexing XSLT's uuid>"), "index_uuid",
                             NullSafe.nonBlankStringElse(JsonValues.text(NullSafe.map(args.index()).get("index_uuid")),
                                     "<the index doc's uuid>"), "template_uuid",
-                            "<an indexing template's uuid, from find_pipeline_templates stage=indexing>"),
+                            NullSafe.nonBlankStringElse(
+                                    JsonValues.text(NullSafe.map(args.index()).get("template_uuid")),
+                                    "<an indexing template's uuid, from find_pipeline_templates stage=indexing"
+                                    + (NullSafe.map(args.index()).get("backend") == null
+                                            ? ""
+                                            : ": one whose backend is " + NullSafe.map(args.index()).get("backend"))
+                                    + ">")),
                     "the indexing XSLT is saved from the plan"
                     + (args.translation() != null || args.discovery()
                             ? ""

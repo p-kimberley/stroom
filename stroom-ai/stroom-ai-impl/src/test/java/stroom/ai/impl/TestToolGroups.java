@@ -30,10 +30,13 @@ import io.modelcontextprotocol.spec.McpSchema.Tool;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -164,6 +167,56 @@ class TestToolGroups {
         // Worked out afresh as the next run starts.
         activations.startRun(1, tool -> java.util.Optional.empty(), Set.of());
         assertThat(activations.active(1)).containsExactly("onboarding");
+    }
+
+    @Test
+    void groupsUsedSinceABuildStartedStayOnUntilItIsPromoted() {
+        // A build that went quiet for a few questions (forms answered, say) would otherwise lose its tools and turn them
+        // on again.
+        final AiDao aiDao = Mockito.mock(AiDao.class);
+        final List<AiChatMessage> chat = new ArrayList<>(List.of(
+                message(1, 10, AiMessageType.USER_MESSAGE, "before"),
+                message(2, 10, AiMessageType.TOOL_CALL, "{\"callId\":\"a\",\"tool\":\"activate_dashboards\"}"),
+                message(3, 20, AiMessageType.USER_MESSAGE, "onboard it"),
+                message(4, 20, AiMessageType.TOOL_CALL, "{\"callId\":\"b\",\"tool\":\"start_onboarding\"}"),
+                message(5, 20, AiMessageType.TOOL_CALL, "{\"callId\":\"c\",\"tool\":\"activate_indexing\"}"),
+                message(6, 30, AiMessageType.USER_MESSAGE, "yes"),
+                message(7, 40, AiMessageType.USER_MESSAGE, "yes"),
+                message(8, 50, AiMessageType.USER_MESSAGE, "yes")));
+        StoredChats.stub(aiDao, 1, chat);
+        final ToolGroups.Activations activations = new ToolGroups.Activations(() -> aiDao);
+        final Function<String, Optional<String>> groupOf = tool -> "start_onboarding".equals(tool)
+                ? Optional.of("build")
+                : Optional.empty();
+
+        activations.startRun(1, groupOf, Set.of());
+
+        // The groups since start_onboarding, three questions back, are on; the dashboards before it are not.
+        assertThat(activations.active(1)).containsExactlyInAnyOrder("build", "indexing");
+
+        // Promoted: only the latest two questions count again.
+        chat.add(message(9, 60, AiMessageType.USER_MESSAGE, "promote it"));
+        chat.add(message(10, 60, AiMessageType.TOOL_CALL, "{\"callId\":\"d\",\"tool\":\"promote_build\"}"));
+        chat.add(message(11, 70, AiMessageType.USER_MESSAGE, "thanks"));
+        StoredChats.stub(aiDao, 1, chat);
+        activations.startRun(1, groupOf, Set.of());
+        assertThat(activations.active(1)).isEmpty();
+    }
+
+    @Test
+    void withNoBuildOnlyTheLatestQuestionsKeepTheirGroups() {
+        final AiDao aiDao = Mockito.mock(AiDao.class);
+        StoredChats.stub(aiDao, 1, List.of(
+                message(1, 10, AiMessageType.USER_MESSAGE, "first"),
+                message(2, 10, AiMessageType.TOOL_CALL, "{\"callId\":\"a\",\"tool\":\"activate_indexing\"}"),
+                message(3, 20, AiMessageType.USER_MESSAGE, "second"),
+                message(4, 30, AiMessageType.USER_MESSAGE, "third"),
+                message(5, 30, AiMessageType.TOOL_CALL, "{\"callId\":\"b\",\"tool\":\"activate_explore\"}")));
+        final ToolGroups.Activations activations = new ToolGroups.Activations(() -> aiDao);
+
+        activations.startRun(1, tool -> Optional.empty(), Set.of());
+
+        assertThat(activations.active(1)).containsExactly("explore");
     }
 
     @Test

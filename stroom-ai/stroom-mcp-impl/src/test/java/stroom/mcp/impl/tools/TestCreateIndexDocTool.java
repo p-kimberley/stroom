@@ -100,6 +100,34 @@ class TestCreateIndexDocTool {
     }
 
     @Test
+    void anIndexNameTypedInTheFormIsCheckedForAVersionInUse() {
+        // The form offered v2, as v1 is in use; the user typed v1 back, which would be written into beside its data.
+        world.elasticIndex("old", "Azure-Messaging-V1", "stroom-ecs-azure-messaging-v1", cluster, false);
+        final CreateIndexDocTool tool = world.createTool();
+        tool.setIndexVersions(() -> new IndexVersions(world.processing.productionIndexes,
+                () -> (clusterRef, indexName) -> ElasticIndexPresence.Presence.absent()));
+
+        final ToolResult refused = ShownFirst.execute(tool, BuildToolCalls.call(ToolName.CREATE_INDEX_DOC.id(),
+                ToolJson.dumps(elastic("stroom-ecs-azure-messaging-v1"))), world.forms(question -> Map.of(
+                "index_name", "stroom-ecs-azure-messaging-v1")));
+
+        assertThat(refused.isError()).isTrue();
+        assertThat(refused.text()).startsWith("Nothing was made: 'stroom-ecs-azure-messaging-v1', typed in the form, "
+                                              + "is in use (v2, the next free version: v1 is in use")
+                .endsWith("Call again, and the form offers 'stroom-ecs-azure-messaging-v2', or the user types a "
+                          + "later version.");
+        assertThat(world.world.created).isEmpty();
+
+        // A later version typed is made as typed.
+        final ToolResult made = ShownFirst.execute(tool, BuildToolCalls.call(ToolName.CREATE_INDEX_DOC.id(),
+                ToolJson.dumps(elastic("stroom-ecs-azure-messaging-v1"))), world.forms(question -> Map.of(
+                "index_name", "stroom-ecs-azure-messaging-v3")));
+        assertThat(made.isError()).as(made.text()).isFalse();
+        assertThat(BuildToolCalls.json(made.text()).get("index name")).isEqualTo("stroom-ecs-azure-messaging-v3");
+        assertThat(BuildToolCalls.json(made.text())).doesNotContainKey("index_version");
+    }
+
+    @Test
     void anIndexNameNotNamedAsThePlansConventionIsOfferedTheConventionalNameWithWhy() {
         // The agent passed the build's name as the index name, and the form offered it.
         world.elasticIndex("old", "Azure-Audit-V1", "stroom-ecs-azure-audit-v1", cluster, false);

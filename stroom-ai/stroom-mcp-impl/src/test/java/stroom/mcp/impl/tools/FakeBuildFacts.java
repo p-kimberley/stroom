@@ -90,6 +90,8 @@ final class FakeBuildFacts implements BuildFacts {
     List<String> indexPerFeed = List.of();
     // The index each indexing pipeline writes to, by its UUID.
     Map<String, String> indexNames = new LinkedHashMap<>();
+    // The one indexing template for each backend, where there is one.
+    Map<String, String> soleIndexingTemplates = new LinkedHashMap<>();
     // The build whose own registry holds the scope it chose, or null.
     String scopeRecordedBy;
     List<String> checks = List.of();
@@ -205,6 +207,11 @@ final class FakeBuildFacts implements BuildFacts {
             throw docsFail;
         }
         return docs;
+    }
+
+    @Override
+    public Optional<String> soleIndexingTemplate(final String backend) {
+        return Optional.ofNullable(soleIndexingTemplates.get(backend));
     }
 
     @Override

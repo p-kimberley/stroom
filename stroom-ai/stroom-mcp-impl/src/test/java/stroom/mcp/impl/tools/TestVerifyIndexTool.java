@@ -126,6 +126,19 @@ class TestVerifyIndexTool {
     }
 
     @Test
+    void documentsBeyondTheDashboardsRowsAreSaid() {
+        // The user, sent to the dashboard to check 2,457 documents, saw 1,000 rows.
+        final Map<String, Object> searched = Map.of("checks", List.of(
+                Map.of("check", "documents for streams [6, 7]", "returned", 2457L),
+                Map.of("check", "exact EventId=1", "returned", 1L)));
+
+        assertThat(VerifyIndexTool.rowsShown(searched, 1000)).hasValueSatisfying(note -> assertThat(note)
+                .startsWith("The dashboard's table shows at most 1000 rows, of the 2457 documents searched"));
+        assertThat(VerifyIndexTool.rowsShown(searched, 5000)).isEmpty();
+        assertThat(VerifyIndexTool.rowsShown(Map.of(), 1000)).isEmpty();
+    }
+
+    @Test
     void aFieldTheEventsHoldButNoIndexedDocumentDoesIsSaidToCheckTheXslt() {
         // Under dynamic true, Elasticsearch maps a field once a document holding a value for it is indexed: one no
         // document holds, even unindexed, is one the indexing XSLT didn't write, which reindexing or waiting doesn't

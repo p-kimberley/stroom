@@ -177,6 +177,7 @@ class StepPipelineTool extends AbstractBuiltInTool {
                              final Map<String, String> draftCode,
                              final List<String> show) {
         stepping.checkCanStep();
+        stepping.refuseTemplateOfBuildPipeline(context, pipelineUuid);
         stepping.checkDrafts(call, context, pipelineUuid, draftCode);
         final SteppedPipeline pipeline = stepping.load(pipelineUuid);
         pipeline.refuseMistyped();

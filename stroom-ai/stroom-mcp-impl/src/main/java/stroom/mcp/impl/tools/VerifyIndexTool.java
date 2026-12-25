@@ -587,6 +587,7 @@ class VerifyIndexTool extends AbstractBuiltInTool {
         }
         ignoredName(call, name).ifPresent(note -> result.put("dashboard_name_ignored", note));
         result.putAll(searchedResult);
+        rowsShown(searchedResult, searchedWith.maxResults()).ifPresent(note -> shown.put("rows_shown", note));
         if (coverageProvider != null) {
             // A build of several feeds: the streams verified of each, so a feed missing from them is seen.
             coverageProvider.get().ofBuild(build, streamIds, Map.of()).ifPresent(found -> result.put(BY_FEED,
@@ -673,6 +674,25 @@ class VerifyIndexTool extends AbstractBuiltInTool {
                         .filter(config -> queries(config, indexUuid))
                         .isPresent())
                 .findFirst();
+    }
+
+    /// Where the documents searched outnumber the rows the dashboard's table keeps: said, as the user, sent to the
+    /// dashboard to see them, otherwise counts the rows shown and takes the index for short.
+    ///
+    /// @param searched The checks' result, as [IndexChecks#runTestSearches] gives it.
+    /// @param maxRows  The most rows the dashboard's table keeps.
+    /// @return What to tell the user, or empty when every document searched is shown.
+    static Optional<String> rowsShown(final Map<String, Object> searched, final int maxRows) {
+        return JsonValues.maps(searched.get("checks")).stream()
+                .filter(check -> String.valueOf(check.get("check")).startsWith("documents for streams"))
+                .map(check -> check.get("returned"))
+                .filter(Number.class::isInstance)
+                .map(returned -> ((Number) returned).longValue())
+                .filter(returned -> returned > maxRows)
+                .findFirst()
+                .map(returned -> "The dashboard's table shows at most " + maxRows + " rows, of the " + returned
+                                 + " documents searched: tell the user, so they don't count the rows shown. The "
+                                 + "count is the search's.");
     }
 
     // A dashboard_name given that isn't the dashboard's: said, as the name always comes from the index doc.

@@ -396,6 +396,17 @@ class CreateIndexDocTool extends AbstractBuiltInTool {
                                       + cluster.getUuid() + ", and the form offers '" + there.get().name() + "'.");
             }
             version = there.orElse(version);
+        } else if (elastic && !indexName.equals(offered)) {
+            // A name typed in the form is checked as the one offered was: an earlier version, typed by hand, would
+            // be written into beside the data already there.
+            final Optional<IndexVersions.Proposal> typed = nextVersion(build, cluster, indexName);
+            if (typed.isPresent() && IndexVersions.taken(indexName, typed.get().name())) {
+                throw new ToolRefusal("Nothing was made: '" + indexName + "', typed in the form, is in use ("
+                                      + typed.get().why() + "). Call again, and the form offers '"
+                                      + typed.get().name() + "', or the user types a later version.");
+            }
+            final String typedName = indexName;
+            version = typed.filter(proposal -> proposal.name().equals(typedName)).orElse(null);
         }
         // The user gave another name in the form: the build's indexing pipelines writing to the one proposed take
         // it too (a name the user changes is changed everywhere it is used).

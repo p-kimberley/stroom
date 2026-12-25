@@ -297,6 +297,26 @@ class TestBuildPlanOnExistingData {
         assertThat(call(saved).get("tool")).isEqualTo("create_indexing_pipeline");
         assertThat(arguments(saved).get("xslt_uuid")).isEqualTo("ixx");
         assertThat(arguments(saved).get("index_uuid")).isEqualTo("i");
+        // Several Lucene templates: the user picks one, told which backend it must index into.
+        assertThat(String.valueOf(arguments(saved).get("template_uuid"))).contains("find_pipeline_templates",
+                "one whose backend is lucene");
+    }
+
+    @Test
+    void anIndexingXsltSavedFromThePlanNamesTheOneTemplateForItsBackend() {
+        // With a template for Lucene and one for Elasticsearch, the agent re-read find_pipeline_templates' output for
+        // the right one many times over: the one Elasticsearch template is named.
+        facts.sources = List.of("ACME-EVENTS");
+        facts.docs = List.of(FakeBuildFacts.doc("ElasticIndex", "e", "ACME Messaging V1.0"),
+                FakeBuildFacts.doc("XSLT", "ixx", "ACME Messaging Indexing V1.0"));
+        facts.mappings = Map.of("ixx", FakeBuildFacts.kept("index", Map.of()));
+        facts.soleIndexingTemplates = Map.of("elasticsearch", "es-template", "lucene", "lucene-template");
+
+        final Map<String, Object> saved = status();
+
+        assertThat(call(saved).get("tool")).isEqualTo("create_indexing_pipeline");
+        assertThat(arguments(saved).get("index_uuid")).isEqualTo("e");
+        assertThat(arguments(saved).get("template_uuid")).isEqualTo("es-template");
     }
 
     @Test

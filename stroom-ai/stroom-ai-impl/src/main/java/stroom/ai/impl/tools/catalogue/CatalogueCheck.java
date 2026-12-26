@@ -17,6 +17,7 @@
 package stroom.ai.impl.tools.catalogue;
 
 import stroom.ai.impl.tools.JsonValues;
+import stroom.ai.impl.tools.ToolName;
 import stroom.ai.impl.tools.ToolText;
 import stroom.ai.impl.tools.catalogue.CatalogueCheckResult.ByField;
 import stroom.ai.impl.tools.catalogue.CatalogueCheckResult.Count;
@@ -1122,7 +1123,11 @@ public final class CatalogueCheck {
                     return Optional.of(field + " is a key in '" + pairs.field() + "' (" + records + " record(s)) that "
                                        + "the mapping's pairs entry on '" + pairs.field() + "' doesn't read, as it "
                                        + "isn't among that entry's keys: add '" + key + "' to its keys and " + field
-                                       + " is a field of its own");
+                                       + " is a field of its own (the pairs entry is in "
+                                       + ToolName.CATALOGUE_EVENT_TYPES.id() + "'s reading while the source has no "
+                                       + "mapping, otherwise in the mapping, changed by "
+                                       + ToolName.DRAFT_TRANSLATION_MAPPING.id() + " changes.pairs, which replaces "
+                                       + "the pairs whole: give the entry's keys as well)");
                 }
             }
             return Optional.empty();

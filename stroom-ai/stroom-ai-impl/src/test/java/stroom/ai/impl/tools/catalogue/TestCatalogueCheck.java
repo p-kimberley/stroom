@@ -1304,7 +1304,10 @@ class TestCatalogueCheck {
         assertThat(said).containsExactly("Logon-Failed#0: Failure_reason is a key in 'message' (1 record(s)) that the "
                                          + "mapping's pairs entry on 'message' doesn't read, as it isn't among that "
                                          + "entry's keys: add 'Failure_reason' to its keys and Failure_reason is a "
-                                         + "field of its own");
+                                         + "field of its own (the pairs entry is in catalogue_event_types's reading "
+                                         + "while the source has no mapping, otherwise in the mapping, changed by "
+                                         + "draft_translation_mapping changes.pairs, which replaces the pairs whole: "
+                                         + "give the entry's keys as well)");
     }
 
     private static CatalogueCheckResult check(final Catalogue catalogue, final List<String> lines) {

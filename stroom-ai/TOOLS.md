@@ -6203,7 +6203,9 @@ record could be read says why in place of "no record has the field" (`CatalogueS
 not XML a parser could read"). So does a field that is a key in the text a pairs entry of the reading reads, though not
 among that entry's keys (a draft leaves out the keys only one record shows, so a rare kind's keys are often missing):
 the condition or placement naming it is refused saying the key is in that field's text and that adding it to the
-entry's keys makes it a field (`CatalogueCheck` `unreadPairsKey`, the key read by the entry's style).
+entry's keys makes it a field, and where the entry is changed: catalogue_event_types' `reading` while the source has
+no mapping, otherwise draft_translation_mapping `changes.pairs`, which replaces the pairs whole (`CatalogueCheck`
+`unreadPairsKey`, the key read by the entry's style).
 
 **Over the survey as it is** (`InputDigests`): a catalogue confirmed (`status: confirmed`) records the
 survey's kinds of event it was confirmed over (their digest and the kinds themselves); once the
@@ -6306,8 +6308,8 @@ catalogue already, its `check` and `listing` come too.
 **Proposals** (`proposals=`, `status: checked`) add, change or remove event types by TypeId (compared ignoring case);
 the catalogue is never sent whole. `change` gives only the keys that change. An event type has `type_id`, `title`,
 `description`, `event_detail`, `action` (the description says `Import` and `Export` are a file moved into or out
-of the system, an upload or a download; `Copy` is duplicating within it), `success`, `actor` (the description says it is the field naming who acted, written as
-`EventSource/User/Id`), `affected`, `affected_as`
+of the system, an upload or a download; `Copy` is duplicating within it), `success`, `actor` (the description says it is the name of the records' field naming who acted, not a
+path: Stroom writes its value to `EventSource/User/Id`), `affected`, `affected_as`
 (written out to its leaf,
 `User` as `User/Id`; read as one placement), `placements` (each a mapping fields entry whose `path` is
 below `event_detail`, or from `EventSource/`, e.g. `{path: "EventSource/Client/Name", field:

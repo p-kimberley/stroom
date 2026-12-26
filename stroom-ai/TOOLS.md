@@ -11126,7 +11126,8 @@ is reported with its error, not allowed to hide the others.
   `found_as`, `kind` (the logged values), `records`,
   `raw_streams`, `examples` with `raw_stream`, `record` and `holds`); `affected_raw_streams` (`count`, `first_id`,
   `last_id`, `from`, `to`, over the affected streams only, every one of the missed kinds' however many each
-  `raw_streams` lists) and `affected_raw_stream_ids` (at most 200); `tell_user`; `next` (show the kinds, add
+  `raw_streams` lists) and `affected_raw_stream_ids` (every one when they are reprocessed exactly, below; else the
+  first 200); `tell_user`; `next` (show the kinds, add
   rules with build_translation_xslt `changes=`, write_documentation with affected streams, how to reprocess; when
   every kind found was kept as Unknown, only to show them: kinds the user agreed to keep as Unknown need no rule);
   `counts_capped` (`raw_streams`, `count`, `note`) when an Error stream held as many log lines of a severity as
@@ -11156,8 +11157,9 @@ is reported with its error, not allowed to hide the others.
     logged records gave a later record's number, then none (e.g. every unmatched record of a 160 MB
     stream logged without a number, and none found). The log's numbers count from 1; examples are given from 0, as
     step_records takes them.
-  * **Reprocessing advice**, by where the pipeline is and how many streams: in a build and at most 200 affected,
-    reprocess_streams (all in one call, approved once); in a build with more, the user processes them in
+  * **Reprocessing advice**, by where the pipeline is and how many streams: in a build and at most 1,000 affected
+    (`ProcessorFilterWrites.MAX_REPROCESS_STREAMS`, what one reprocess_streams call takes) with every Error stream
+    read, reprocess_streams (all in one call, approved once); in a build with more, the user processes them in
     production after promotion; in production, exactly the affected streams when few, else a processor filter on
     the feed's Raw Events in the affected time window (every stream in it, affected or not; Stroom supersedes their
     Events), which every follow-on pipeline then takes again.

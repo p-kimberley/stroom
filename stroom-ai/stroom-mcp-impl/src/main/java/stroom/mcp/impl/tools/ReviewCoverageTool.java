@@ -118,8 +118,9 @@ class ReviewCoverageTool extends AbstractBuiltInTool {
     static final String RAW_STREAM_IDS_ARG = "raw_stream_ids";
     static final int DEFAULT_MAX_STREAMS = 500;
     static final int MAX_STREAMS = 5_000;
-    /// Affected streams named one by one; more are reprocessed by criteria on the feed.
-    static final int EXACT_LIMIT = 200;
+    /// The most raw streams a result names where it names them only as examples: the affected streams when there
+    /// are too many to reprocess exactly, the streams whose counts are capped, and the streams a catalogue call reads.
+    static final int MOST_STREAMS_NAMED = 200;
     /// The most raw streams named of the Error streams older code wrote.
     static final int OLDER_RAWS_SAID = 20;
     /// The most Events streams read for the records of the event types kept from the vendor documentation unseen.
@@ -546,8 +547,10 @@ class ReviewCoverageTool extends AbstractBuiltInTool {
         result.put("missed", groups);
         result.put("affected_raw_streams", affected);
         if (!affectedList.isEmpty()) {
-            result.put("affected_raw_stream_ids", affectedList.subList(0, Math.min(EXACT_LIMIT,
-                    affectedList.size())));
+            // Every one when they are reprocessed exactly, as the reprocess call takes them.
+            result.put("affected_raw_stream_ids", affectedList.subList(0, exactly(affectedList, more)
+                    ? affectedList.size()
+                    : Math.min(MOST_STREAMS_NAMED, affectedList.size())));
         }
         if (!older.isEmpty()) {
             final List<Long> olderRaws = older.stream()
@@ -757,7 +760,7 @@ class ReviewCoverageTool extends AbstractBuiltInTool {
         }
         final List<Long> streams = capped.stream().distinct().toList();
         final Map<String, Object> said = new LinkedHashMap<>();
-        said.put("raw_streams", streams.subList(0, Math.min(EXACT_LIMIT, streams.size())));
+        said.put("raw_streams", streams.subList(0, Math.min(MOST_STREAMS_NAMED, streams.size())));
         said.put("count", streams.size());
         said.put("note", "Stroom writes at most " + CoverageReads.MAX_WRITTEN_MARKERS + " log lines of a severity "
                          + "to an Error stream; these raw streams' Error streams reached that, so the records past "
@@ -821,13 +824,14 @@ class ReviewCoverageTool extends AbstractBuiltInTool {
             return;
         }
         final boolean inBuild = tags(pipeline).contains(WriteGuard.MANAGED);
-        final boolean many = affectedIds.size() > EXACT_LIMIT || more != null;
+        final boolean many = !exactly(affectedIds, more);
         final String reprocess;
         if (inBuild && !many) {
             reprocess = "reprocess_streams with the affected raw streams, all in one call: the user approves them "
                         + "once";
         } else if (inBuild) {
-            reprocess = "Too many affected streams to reprocess one by one in a build: the user processes them "
+            reprocess = "Too many affected streams to reprocess in a build (more than reprocess_streams takes in "
+                        + "one call, " + ProcessorFilterWrites.MAX_REPROCESS_STREAMS + "): the user processes them "
                         + "again in production once the change is promoted";
         } else if (!many) {
             reprocess = "Processing the affected raw streams again is the user's, once promoted: exactly these "
@@ -853,6 +857,13 @@ class ReviewCoverageTool extends AbstractBuiltInTool {
                 + "kinds are documented to the field; change = what was found and added (one version row when the "
                 + "build is promoted)",
                 reprocess));
+    }
+
+    // Whether the affected raw streams are few enough to reprocess exactly, all in one reprocess_streams call, with
+    // every Error stream read: then each is named, and the index's old Events of exactly those are deleted. Past it
+    // they are reprocessed by criteria on the feed (a time window).
+    private static boolean exactly(final List<Long> affectedIds, final Long more) {
+        return affectedIds.size() <= ProcessorFilterWrites.MAX_REPROCESS_STREAMS && more == null;
     }
 
     // The records the catch-all caught in processing, grouped by shape and proposed for the catalogue (DESIGN.md,
@@ -904,7 +915,7 @@ class ReviewCoverageTool extends AbstractBuiltInTool {
         final String build = guard.buildOf(pipeline).orElse(null);
         final Map<String, Object> arguments = new LinkedHashMap<>();
         arguments.put("build", NullSafe.nonBlankStringElse(build, "<the build of the new version>"));
-        arguments.put("stream_ids", affectedIds.subList(0, Math.min(EXACT_LIMIT, affectedIds.size())));
+        arguments.put("stream_ids", affectedIds.subList(0, Math.min(MOST_STREAMS_NAMED, affectedIds.size())));
         final Map<String, Object> next = new LinkedHashMap<>();
         next.put("step", "catalogue");
         next.put("do", (build == null
@@ -988,7 +999,7 @@ class ReviewCoverageTool extends AbstractBuiltInTool {
                 feeds.add(row.getMeta().getFeedName());
             }
         });
-        final List<Long> oldEvents = !affectedIds.isEmpty() && affectedIds.size() <= EXACT_LIMIT && more == null
+        final List<Long> oldEvents = !affectedIds.isEmpty() && exactly(affectedIds, more)
                 ? reads.oldEvents(pipeline, affectedIds)
                 : affectedIds.isEmpty()
                         ? List.of()

@@ -323,6 +323,40 @@ class TestReviewCoverageTool {
     }
 
     @Test
+    void aBuildsAffectedStreamsUpToTheReprocessCapAreReprocessedInOneCall() {
+        // 289 affected streams, more than were once named exactly, are within what one reprocess_streams call takes.
+        Mockito.when(guard.tags(any())).thenReturn(Set.of(WriteGuard.MANAGED));
+        // Raw streams 1 to 288 and 900.
+        loggedLogins(288);
+        loggingXslt();
+
+        final Map<String, Object> result = tool.review(new SteppingWorld().context(), new ReviewCoverageTool.Request(
+                "ev", null, 500, List.of(), false, null, List.of()));
+
+        assertThat((List<?>) result.get("affected_raw_stream_ids")).hasSize(289);
+        final List<?> next = (List<?>) result.get("next");
+        assertThat((String) next.get(3)).startsWith("reprocess_streams with the affected raw streams, all in one "
+                                                    + "call");
+    }
+
+    @Test
+    void aBuildsAffectedStreamsPastTheReprocessCapAreTheUsersInProduction() {
+        Mockito.when(guard.tags(any())).thenReturn(Set.of(WriteGuard.MANAGED));
+        // Raw streams 1 to 1,001 (900 among them).
+        loggedLogins(ProcessorFilterWrites.MAX_REPROCESS_STREAMS + 1);
+        loggingXslt();
+
+        final Map<String, Object> result = tool.review(new SteppingWorld().context(), new ReviewCoverageTool.Request(
+                "ev", null, ReviewCoverageTool.MAX_STREAMS, List.of(), false, null, List.of()));
+
+        // Named only as examples: the reprocess is by criteria.
+        assertThat((List<?>) result.get("affected_raw_stream_ids")).hasSize(ReviewCoverageTool.MOST_STREAMS_NAMED);
+        final List<?> next = (List<?>) result.get("next");
+        assertThat((String) next.get(3)).startsWith("Too many affected streams to reprocess in a build (more than "
+                                                    + "reprocess_streams takes in one call, 1000)");
+    }
+
+    @Test
     void errorStreamsWrittenBeforeThePipelinesCodeLastChangedAreLeftOutAndSaid() {
         // Error streams the older code wrote (their raw streams not processed again since) must not be read as current
         // misses, or a kind the new code translates is still reported missed.

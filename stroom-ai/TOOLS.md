@@ -6656,8 +6656,9 @@ translated)" section; a set of one reads as one, "Accept the 1 event type, or ty
 its detail "the event type in the chat, as it is"). A summary not right above its form is shown again first, its hint saying why (`ShownAgain`).
 The form is bound to everything it accepts: each event type whole (typed placements and their defaults), the
 catch-all's translation and the removals since shown. Event types confirmed already are said in one line ("Already
-confirmed, not asked again: N (...)"). An event type named for another action element than it is written as has
-the plain reason "named Move, written as Update: accept, or type 'Move-MailItems as Move'"; accepted, the hint
+confirmed, not asked again: N (...)"), and those left for later sets (unconfirmed, drop rules and documented ones held
+for their own step aside) are counted in another ("3 more event types follow in later sets."). An event type named
+for another action element than it is written as has the plain reason "named Move, written as Update: accept, or type 'Move-MailItems as Move'"; accepted, the hint
 says not to raise it again. In the chat, `answered=true` is refused until the agent has written to the user since
 they wrote in the form. Accepted, the set is `confirmed` (the seed's basis becoming `user_confirmed`; documentation's and the
 agent's kept) and the next set's table comes back (`confirmed_now`). Amended, nothing of the set is confirmed:

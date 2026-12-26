@@ -3323,6 +3323,24 @@ class TestCatalogueEventTypesTool {
     }
 
     @Test
+    void laterSetsCountTheUnconfirmedEventTypesOutsideTheSetDropRulesAndHeldOnesAside() {
+        final EventType shown = proposed("View-Case", "high", false);
+        final EventType later = proposed("Send-Mail", "medium", false);
+        final EventType alsoLater = proposed("Alert-Quarantine", "low", false);
+        final EventType held = proposed("Delete-Case", "low", false);
+        final EventType drop = proposed("Noise", "low", true);
+        final EventType confirmed = EventType.builder().typeId("Logon").title("Logon")
+                .basis(EventType.USER_CONFIRMED).confidence("high").status(EventType.CONFIRMED).build();
+        final Catalogue catalogue = new Catalogue(List.of(confirmed, shown, later, alsoLater, held, drop),
+                Catalogue.CatchAll.PROPOSED, Catalogue.Scope.NONE);
+
+        assertThat(CatalogueEventTypesTool.later(catalogue, List.of(shown), Set.of("Delete-Case"))).isEqualTo(2);
+        assertThat(CatalogueEventTypesTool.later(catalogue, List.of(shown, later, alsoLater),
+                Set.of("Delete-Case"))).isZero();
+        assertThat(CatalogueEventTypesTool.later(catalogue, List.of(shown), Set.of())).isEqualTo(3);
+    }
+
+    @Test
     void anEmptyCatalogueGoesOnToTheTranslationOnlyOnceTheUserSaysEveryRecordIsTheCatchAlls() {
         // No event types catalogued, every record written as Unknown, asked first.
         propose(List.of(type("Export-Report", "Export", "high", "export")));
@@ -4672,6 +4690,11 @@ class TestCatalogueEventTypesTool {
                     i % 4, i % 3));
         }
         return String.join("\n", lines) + "\n";
+    }
+
+    private static EventType proposed(final String typeId, final String confidence, final boolean drop) {
+        return EventType.builder().typeId(typeId).title(typeId).drop(drop).basis(EventType.AGENT_KNOWLEDGE)
+                .confidence(confidence).status(EventType.PROPOSED).build();
     }
 
     private static EventSchema schema() {

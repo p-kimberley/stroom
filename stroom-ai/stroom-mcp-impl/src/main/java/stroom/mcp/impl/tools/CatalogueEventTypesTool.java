@@ -4075,7 +4075,8 @@ class CatalogueEventTypesTool extends AbstractBuiltInTool {
         final String summary = CatalogueSummary.summary(set, check, notesDoc,
                 CatalogueSummary.Amendments.fromJson(JsonValues.map(confirming.get(CHANGES))),
                 alreadyConfirmed(catalogue, set),
-                CatalogueSummary.ReviewQuestion.allFromJson(confirming.get(REVIEW_QUESTIONS)));
+                CatalogueSummary.ReviewQuestion.allFromJson(confirming.get(REVIEW_QUESTIONS)),
+                later(catalogue, set, DocumentedTypes.held(catalogue, check, calling.notesNow())));
         return origin(calling)
                 .map(said -> said + "\n\n" + summary)
                 .orElse(summary);
@@ -4090,6 +4091,21 @@ class CatalogueEventTypesTool extends AbstractBuiltInTool {
                 .map(EventType::typeId)
                 .filter(typeId -> !inSet.contains(typeId))
                 .toList();
+    }
+
+    /// How many event types (drop rules aside) later sets put to the user: unconfirmed, none of the set, and not held
+    /// back for the documented step.
+    ///
+    /// @param catalogue The catalogue.
+    /// @param set       The set put to the user now.
+    /// @param held      The TypeIds held back from the sets (documented ones waiting for their own step).
+    /// @return How many follow in later sets.
+    static int later(final Catalogue catalogue, final List<EventType> set, final Set<String> held) {
+        final Set<String> inSet = typeIds(set);
+        return (int) catalogue.eventTypes().stream()
+                .filter(type -> !type.confirmed() && !type.drop())
+                .filter(type -> !inSet.contains(type.typeId()) && !held.contains(type.typeId()))
+                .count();
     }
 
     // A set as shown for a client without forms: with the event types whose timeline role the schema doesn't settle or

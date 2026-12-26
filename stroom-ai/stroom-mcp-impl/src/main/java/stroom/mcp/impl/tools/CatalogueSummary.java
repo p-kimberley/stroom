@@ -167,6 +167,27 @@ final class CatalogueSummary {
                           final Amendments amendments,
                           final List<String> alreadyConfirmed,
                           final Map<String, ReviewQuestion> reviewQuestions) {
+        return summary(set, check, notesDoc, amendments, alreadyConfirmed, reviewQuestions, 0);
+    }
+
+    /// The summary the chat shows before a set's form, saying how many event types follow in later sets.
+    ///
+    /// @param set              The event types put to the user, of one confidence, in the catalogue's order.
+    /// @param check            The check of their catalogue (for their records), or null.
+    /// @param notesDoc         Where every row is: a link to the source notes doc, or its name quoted.
+    /// @param amendments       What the user's amendments to this set changed, so far.
+    /// @param alreadyConfirmed The TypeIds of the catalogue's event types confirmed already, none of the set, in the
+    ///                         catalogue's order.
+    /// @param reviewQuestions  By TypeId, the review's question whether another action element fits better.
+    /// @param later            How many event types (drop rules aside) are left for later sets, none of the set.
+    /// @return The summary, Markdown.
+    static String summary(final List<EventType> set,
+                          final CatalogueCheckResult check,
+                          final String notesDoc,
+                          final Amendments amendments,
+                          final List<String> alreadyConfirmed,
+                          final Map<String, ReviewQuestion> reviewQuestions,
+                          final int later) {
         final String confidence = confidenceOf(set);
         final boolean doubtful = !HIGH.equals(confidence);
         final List<EventType> drops = set.stream().filter(EventType::drop).toList();
@@ -220,6 +241,11 @@ final class CatalogueSummary {
             lines.add(alreadyConfirmed(alreadyConfirmed));
             lines.add("");
         }
+        if (later > 0) {
+            // Otherwise the user, shown only this set, takes an event type still to come for one left out.
+            lines.add(later(later));
+            lines.add("");
+        }
         if (types.isEmpty()) {
             return String.join("\n", lines).stripTrailing();
         }
@@ -259,6 +285,16 @@ final class CatalogueSummary {
                 : "";
         return "Already confirmed, not asked again: " + typeIds.size() + " (" + String.join(", ", named) + more
                + ").";
+    }
+
+    /// How many event types follow in later sets, in words: `3 more event types follow in later sets.`
+    ///
+    /// @param count How many event types (drop rules aside) are left for later sets; more than none.
+    /// @return The sentence.
+    static String later(final int count) {
+        return count == 1
+                ? "1 more event type follows in a later set."
+                : count + " more event types follow in later sets.";
     }
 
     /// Event types and drop rules counted apart, in words: `2 event types and 1 drop rule`, `3 event types`,

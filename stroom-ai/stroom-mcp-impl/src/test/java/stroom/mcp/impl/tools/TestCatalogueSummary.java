@@ -201,6 +201,23 @@ class TestCatalogueSummary {
     }
 
     @Test
+    void theEventTypesLeftForLaterSetsAreCounted() {
+        // Otherwise the user, shown only this set, takes an event type still to come for one left out.
+        final List<EventType> set = List.of(type("Authenticate-Logon", "Authenticate", "Logon"));
+        final CatalogueCheckResult check = check(set, Map.of("Authenticate-Logon", 8));
+
+        assertThat(CatalogueSummary.summary(set, check, DOC, CatalogueSummary.Amendments.NONE,
+                List.of("Send-Mail"), Map.of(), 3))
+                .contains("\n\nAlready confirmed, not asked again: 1 (Send-Mail).\n\n"
+                          + "3 more event types follow in later sets.\n\n");
+        assertThat(CatalogueSummary.summary(set, check, DOC, CatalogueSummary.Amendments.NONE, List.of(), Map.of(),
+                1)).contains("\n\n1 more event type follows in a later set.\n\n");
+        assertThat(CatalogueSummary.summary(set, check, DOC, CatalogueSummary.Amendments.NONE, List.of(), Map.of(),
+                0)).doesNotContain("follow");
+        assertThat(CatalogueSummary.summary(set, check, DOC)).doesNotContain("later set");
+    }
+
+    @Test
     void whatTheCheckFindsWorthALookIsListedNeverARefusal() {
         // A TypeId whose verb is an action element of its own (Move-MailToDeletedItems) written as Update.
         final List<EventType> set = List.of(type("Move-MailToDeletedItems", "Update", null),

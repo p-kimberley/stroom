@@ -3772,14 +3772,31 @@ abstract class AbstractEvalTest extends AbstractE2eTest {
                                                                             + "as user actions the chat keeps: "
                                                                             + dropped);
             // Last, as it asks the build (an agent's may be promoted, its workspace gone): the others scored.
-            final List<String> misnamed = EvalScore.sharedDocumentsMisnamed(list(json("build_status",
-                    args("build", build, "full", true)), "documents"), feed);
-            score.genericCheck("documents_named_feed_what", misnamed.isEmpty(), "not named '" + feed
-                                                                                + " - <What>': " + misnamed);
+            if (buildGone(build)) {
+                score.note("the build was tidied away by its promotion: its documents' names not scored");
+            } else {
+                final List<String> misnamed = EvalScore.sharedDocumentsMisnamed(list(json("build_status",
+                        args("build", build, "full", true)), "documents"), feed);
+                score.genericCheck("documents_named_feed_what", misnamed.isEmpty(), "not named '" + feed
+                                                                                    + " - <What>': " + misnamed);
+            }
         } catch (final AssertionError | RuntimeException e) {
             // Scored, not failed: the build's own checks go on.
             score.genericCheck("build_checks_ran", false, e.getClass().getSimpleName() + ": "
                                                           + firstLines(e.getMessage()));
+        }
+    }
+
+    /// Whether the build is no longer in the workspace, as after a promotion that tidied its workspace away.
+    ///
+    /// @param build The build's name.
+    /// @return True when build_status finds no such build.
+    protected boolean buildGone(final String build) {
+        try {
+            json("build_status", args("build", build));
+            return false;
+        } catch (final AssertionError e) {
+            return String.valueOf(e.getMessage()).contains("No build '" + build + "'");
         }
     }
 

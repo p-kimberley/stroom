@@ -73,8 +73,8 @@ reading keys: `input`, `json_fields`, `xml_fields`, `extract`, `pairs`, `for_eac
   not what happened: one logger often writes several event types, told apart by another field or its message.
 - **An event type**: `type_id` Verb-Object (`Update-Password`; the vendor's code is written as Data, so keep it out
   of the TypeId), `title`, `description` (fixed text, no record values: the record's own message is used where it
-  has one), `event_detail` (`Authenticate`, `Update`, `Network/Permit`...), `action`, `success`, `actor` (a
-  field), `placements`, `basis` (`agent_knowledge`, `documentation`, `draft` for the seed's, or `existing_pipeline` for those read back from a pipeline the build started from, whose TypeIds are kept as it writes them), `confidence`
+  has one), `event_detail` (`Authenticate`, `Update`, `Network/Permit`...), `action`, `success`, `actor` (the
+  field naming who acted, written as `EventSource/User/Id`), `placements`, `basis` (`agent_knowledge`, `documentation`, `draft` for the seed's, or `existing_pipeline` for those read back from a pipeline the build started from, whose TypeIds are kept as it writes them), `confidence`
   (high, medium, low), optionally `doubt` (why you are unsure of it).
 - **Placements**: where the event type's fields go in the schema, from what you know of the source: each a mapping
   fields entry (An entry, below) whose `path` is below `event_detail` (`Email/Subject`, `After/Object/Name`,

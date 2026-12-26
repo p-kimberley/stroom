@@ -28,6 +28,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.ToIntFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -177,8 +178,7 @@ public final class ExampleNames {
         leaves.forEach(name -> bySquash.putIfAbsent(squash(name), name));
         for (int i = 0; i < parts.size(); i++) {
             final List<String> run = parts.subList(i, parts.size());
-            if (run.size() == 1 && (GENERIC.contains(squash(run.getFirst()))
-                                    || run.getFirst().codePointCount(0, run.getFirst().length()) < 4)) {
+            if (tooGeneral(run)) {
                 continue;
             }
             final String hit = bySquash.get(squash(String.join("", run)));
@@ -187,6 +187,25 @@ public final class ExampleNames {
             }
         }
         return leaves.stream().filter(known::contains).findFirst().orElse(null);
+    }
+
+    // A single element too general (Id, Name) or too short to name a field on its own.
+    private static boolean tooGeneral(final List<String> run) {
+        return run.size() == 1 && (GENERIC.contains(squash(run.getFirst()))
+                                   || run.getFirst().codePointCount(0, run.getFirst().length()) < 4);
+    }
+
+    // How many of the path's trailing elements, run together, are the name (2 for UserId <- Send/Source/User/Id),
+    // the longest such run, as match takes it; -1 for none.
+    private static int trailingRun(final String name, final String path) {
+        final List<String> parts = segments(path);
+        for (int i = 0; i < parts.size(); i++) {
+            final List<String> run = parts.subList(i, parts.size());
+            if (!tooGeneral(run) && squash(String.join("", run)).equals(squash(name))) {
+                return run.size();
+            }
+        }
+        return -1;
     }
 
     // IPAddress -> [IP, Address]; createdOn -> [created, On].
@@ -403,6 +422,7 @@ public final class ExampleNames {
         populated.forEach(path -> paths.add(FieldPlans.anyAction(path)));
         final List<String> candidates = candidates(fields, paths);
         final Map<String, String> whole = wholeMatches(leaves, candidates);
+        final Map<String, List<String>> ambiguous = ambiguous(leaves, example, candidates, whole);
         final List<Map<String, Object>> out = new ArrayList<>();
         final List<String> notes = new ArrayList<>();
         final List<String> renamed = new ArrayList<>();
@@ -438,8 +458,8 @@ public final class ExampleNames {
             }
             String hit = ownWhole(source, whole, used);
             if (hit == null) {
-                hit = match(source, unused(example, reserved(used, whole)), conventionNames.getOrDefault(source,
-                        Set.of()));
+                hit = match(source, unused(example, reserved(used, whole, ambiguous.keySet())),
+                        conventionNames.getOrDefault(source, Set.of()));
             }
             final String last = lastSegment(source);
             if (JsonValues.truthy(hit) && squash(hit).equals(squash(last))
@@ -450,7 +470,7 @@ public final class ExampleNames {
             }
             boolean byMeaning = false;
             if (!JsonValues.truthy(hit)) {
-                hit = byMeaning(source, unused(example, reserved(used, whole)), candidates);
+                hit = byMeaning(source, unused(example, reserved(used, whole, ambiguous.keySet())), candidates);
                 byMeaning = hit != null;
             }
             final Set<String> inUse = new HashSet<>(taken);
@@ -506,12 +526,12 @@ public final class ExampleNames {
             }
             String hit = ownWhole(path, whole, used);
             if (hit == null) {
-                hit = match(path, unused(example, reserved(used, whole)), conventionNames.getOrDefault(path,
-                        Set.of()));
+                hit = match(path, unused(example, reserved(used, whole, ambiguous.keySet())),
+                        conventionNames.getOrDefault(path, Set.of()));
             }
             boolean byMeaning = false;
             if (!JsonValues.truthy(hit)) {
-                hit = byMeaning(path, unused(example, reserved(used, whole)), candidates);
+                hit = byMeaning(path, unused(example, reserved(used, whole, ambiguous.keySet())), candidates);
                 byMeaning = hit != null;
             }
             if (JsonValues.truthy(hit)) {
@@ -554,8 +574,15 @@ public final class ExampleNames {
                       + "derived: " + ToolText.list(unlike) + "; agree names with the user and give them as "
                       + "extra_fields");
         }
+        if (!ambiguous.isEmpty()) {
+            final List<String> fitted = new ArrayList<>();
+            ambiguous.forEach((name, fitting) -> fitted.add(name + " fits " + String.join(" and ", fitting)));
+            notes.add("the example's names several paths fit equally, so paired with none: " + ToolText.list(fitted)
+                      + "; where one of them is the name's, pair it with draft_index_mapping changes=");
+        }
         final List<String> left = example.entrySet().stream()
-                .filter(entry -> !used.contains(entry.getKey()) && !entry.getValue().containsKey("properties")
+                .filter(entry -> !used.contains(entry.getKey()) && !ambiguous.containsKey(entry.getKey())
+                                 && !entry.getValue().containsKey("properties")
                                  && !"object".equals(entry.getValue().get("type"))
                                  && namingStyle(entry.getKey()) != null)
                 .map(Map.Entry::getKey)
@@ -755,11 +782,74 @@ public final class ExampleNames {
                 .orElse(null);
     }
 
-    // The names used, and those kept for a path whole: neither is another path's.
-    private static Set<String> reserved(final Set<String> used, final Map<String, String> whole) {
+    // The names used, those kept for a path whole, and those several paths fit equally: none is another path's.
+    private static Set<String> reserved(final Set<String> used,
+                                        final Map<String, String> whole,
+                                        final Set<String> ambiguous) {
         final Set<String> out = new HashSet<>(used);
         out.addAll(whole.keySet());
+        out.addAll(ambiguous);
         return out;
+    }
+
+    // The example's names that more than one path fits equally well, each with those paths: as wholly, by the same
+    // trailing elements run together (UserId <- Send/Source/User/Id and Send/Destination/User/Id), or, where no path
+    // ends so, as closely by meaning. Each is paired with none: taking the first path offered would pair the actor's
+    // name with the recipient as readily as with the sender. A name one path fits best keeps that path. A path a
+    // field's wildcard source already reads (a populated Network/Permit/... under Network/*/...) is not counted
+    // again.
+    private static Map<String, List<String>> ambiguous(final List<String> leaves,
+                                                       final Map<String, Map<String, Object>> example,
+                                                       final List<String> candidates,
+                                                       final Map<String, String> whole) {
+        final List<String> distinct = candidates.stream()
+                .filter(path -> candidates.stream().noneMatch(other -> !other.equals(path)
+                                                                       && FieldPlans.sourceMatches(other, path)))
+                .toList();
+        final Map<String, List<String>> out = new LinkedHashMap<>();
+        for (final String leaf : leaves) {
+            if (namingStyle(leaf) == null || whole.containsKey(leaf)
+                || FromExample.DENSE_VECTOR.equals(example.get(leaf).get("type"))) {
+                continue;
+            }
+            final List<String> wholly = distinct.stream()
+                    .filter(path -> squash(String.join("", segments(path))).equals(squash(leaf)))
+                    .toList();
+            final List<String> tied = !wholly.isEmpty()
+                    ? wholly
+                    : closest(distinct, path -> trailingRun(leaf, path), true);
+            final List<String> fitting = !tied.isEmpty()
+                    ? tied
+                    : closest(distinct, path -> fit(leaf, path), false);
+            if (fitting.size() > 1) {
+                out.put(leaf, fitting);
+            }
+        }
+        return out;
+    }
+
+    // The paths with the best score (highest or lowest), none scoring below 0 counted.
+    private static List<String> closest(final List<String> paths,
+                                        final ToIntFunction<String> score,
+                                        final boolean highest) {
+        final List<String> best = new ArrayList<>();
+        int bestScore = -1;
+        for (final String path : paths) {
+            final int scored = score.applyAsInt(path);
+            if (scored < 0) {
+                continue;
+            }
+            if (best.isEmpty() || (highest
+                    ? scored > bestScore
+                    : scored < bestScore)) {
+                best.clear();
+                bestScore = scored;
+            }
+            if (scored == bestScore) {
+                best.add(path);
+            }
+        }
+        return best;
     }
 
     // The example's name for the event's time: the name a convention gives it that the example maps as a date

@@ -11340,7 +11340,11 @@ fitting a name most closely of all the plan reads or the sample populates) are p
 user, over the agent pairing them with `changes=`), and noted
 (`paired by meaning`) for the user to confirm or amend in the plan table; the example's names left unpaired are
 listed (`the example's names not paired with a path of this source`) for the agent to pair with `changes=`, never
-said to be missing from the sample. The example is a suggestion its naming conventions are drawn from: a path it has
+said to be missing from the sample. A name several paths fit equally well (as wholly, by the same trailing elements,
+or, where none ends so, as closely by meaning) is paired with none of them, and said with the paths (`the example's
+names several paths fit equally`): with no `EventSource/User/Id`, `UserId` ends the sender's
+`Send/Source/User/Id` and the recipient's `Send/Destination/User/Id` alike, so neither takes it (otherwise the
+first path offered did, the recipient as readily as the sender). A name one path fits better keeps it. The example is a suggestion its naming conventions are drawn from: a path it has
 no name for is named under the prefix its paired names give the path (`ExampleNames.namePrefixes`: the path's
 longest leading part whose rest is a paired name's trailing parts, `Email.Recipient.Domain` for
 `Send/Destination/User/Domain` giving `Send/Destination/User` as `Email.Recipient`, so the recipient's

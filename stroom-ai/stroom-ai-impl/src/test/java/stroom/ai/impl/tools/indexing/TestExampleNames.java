@@ -180,6 +180,46 @@ class TestExampleNames {
     }
 
     @Test
+    void aNameTwoPathsFitEquallyIsPairedWithNeitherAndSaid() {
+        // No path for the event's own user: UserId ends the recipient's path as it ends the sender's, so neither
+        // takes it, whichever the plan lists first.
+        final Named named = mail(fields("StreamId id @StreamId",
+                "SendDestinationUserId keyword " + RECIPIENT + "Id",
+                "SendSourceUserId keyword " + SENDER + "Id",
+                "SendDestinationUserDomain keyword " + RECIPIENT + "Domain"));
+
+        assertThat(bySource(named.fields())).containsEntry(SENDER + "Id", "Email.Sender.Id")
+                .containsEntry(RECIPIENT + "Id", "Email.Recipient.Id")
+                .doesNotContainValue("UserId");
+        assertThat(named.notes())
+                .anyMatch(n -> n.startsWith("the example's names several paths fit equally, so paired with none")
+                               && n.contains("UserId fits " + RECIPIENT + "Id and " + SENDER + "Id"))
+                .noneMatch(n -> n.startsWith("the example's names not paired with a path") && n.contains("UserId"));
+    }
+
+    @Test
+    void aNameOnePathFitsBestIsStillPaired() {
+        // Only the sender's path ends User/Id: UserId is its, as before.
+        final Named named = mail(fields("StreamId id @StreamId",
+                "SendSourceUserId keyword " + SENDER + "Id",
+                "SendDestinationUserDomain keyword " + RECIPIENT + "Domain"));
+
+        assertThat(bySource(named.fields())).containsEntry(SENDER + "Id", "UserId");
+        assertThat(named.notes()).noneMatch(n -> n.contains("fit equally"));
+    }
+
+    @Test
+    void theEventsOwnUserKeepsTheNameItsPathFitsWhole() {
+        // EventSource/User/Id is UserId whole: a better fit than the Send's users, so it is paired.
+        final Named named = mail(fields("StreamId id @StreamId", "UserId keyword EventSource/User/Id",
+                "SendDestinationUserId keyword " + RECIPIENT + "Id",
+                "SendSourceUserId keyword " + SENDER + "Id"));
+
+        assertThat(bySource(named.fields())).containsEntry("EventSource/User/Id", "UserId");
+        assertThat(named.notes()).noneMatch(n -> n.contains("fit equally"));
+    }
+
+    @Test
     void anExampleThatPairsNothingNamesAsBefore() {
         final Map<String, Object> example = IndexingFixtures.json("""
                 {"template": {"mappings": {"properties": {"Alpha": {"type": "object", "properties": {

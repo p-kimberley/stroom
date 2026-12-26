@@ -28,6 +28,7 @@ import stroom.util.logging.LogUtil;
 import net.sf.saxon.regex.RegularExpression;
 import net.sf.saxon.s9api.SaxonApiException;
 import net.sf.saxon.s9api.XPathCompiler;
+import net.sf.saxon.s9api.XPathExecutable;
 import net.sf.saxon.s9api.XPathSelector;
 import net.sf.saxon.s9api.XdmItem;
 import net.sf.saxon.s9api.XdmNode;
@@ -251,10 +252,19 @@ public final class XPathChecks {
         for (final String xpath : evaluated) {
             boolean found = false;
             String error = null;
-            for (final XdmNode doc : parsed) {
+            // Compiled once, run on each record: one that doesn't compile fails on every record alike.
+            XPathExecutable executable = null;
+            try {
+                executable = compiler.compile("exists((/*/(" + checkable(xpath) + "))[normalize-space(string(.))])");
+            } catch (final SaxonApiException | RuntimeException e) {
+                if (!parsed.isEmpty()) {
+                    error = firstLine(e.getMessage(), 160);
+                }
+            }
+            for (int record = 0; executable != null && record < parsed.size(); record++) {
+                final XdmNode doc = parsed.get(record);
                 try {
-                    final XPathSelector selector = compiler.compile(
-                            "exists((/*/(" + checkable(xpath) + "))[normalize-space(string(.))])").load();
+                    final XPathSelector selector = executable.load();
                     selector.setContextItem(doc);
                     if (selector.effectiveBooleanValue()) {
                         found = true;
@@ -311,12 +321,18 @@ public final class XPathChecks {
         final List<XdmNode> parsed = parseAll(documents);
         final XPathCompiler compiler = LockedSaxon.xpath(namespace);
         for (final String xpath : evaluated) {
+            final XPathExecutable executable;
+            try {
+                executable = compiler.compile(
+                        "for $v in (/*/(" + checkable(xpath) + "))[normalize-space(string(.))] return string($v)");
+            } catch (final SaxonApiException | RuntimeException e) {
+                // One that doesn't compile: checkXPaths says so.
+                continue;
+            }
             for (int record = 0; record < parsed.size(); record++) {
                 final List<String> values = new ArrayList<>();
                 try {
-                    final XPathSelector selector = compiler.compile(
-                            "for $v in (/*/(" + checkable(xpath) + "))[normalize-space(string(.))] return string($v)")
-                            .load();
+                    final XPathSelector selector = executable.load();
                     selector.setContextItem(parsed.get(record));
                     selector.evaluate().forEach(item -> values.add(item.getStringValue()));
                 } catch (final SaxonApiException | RuntimeException e) {
@@ -609,10 +625,16 @@ public final class XPathChecks {
     // The text an xpath source gives in each record document, where it gives any.
     private static List<String> sourceTexts(final String source, final List<XdmNode> parsed, final String namespace) {
         final List<String> texts = new ArrayList<>();
-        final XPathCompiler compiler = LockedSaxon.xpath(namespace);
+        final XPathExecutable executable;
+        try {
+            executable = LockedSaxon.xpath(namespace).compile("string((/*/(" + source + "))[1])");
+        } catch (final SaxonApiException | RuntimeException e) {
+            LOGGER.debug(() -> LogUtil.message("Unable to evaluate {}: {}", source, e.getMessage()));
+            return texts;
+        }
         for (final XdmNode doc : parsed) {
             try {
-                final XPathSelector selector = compiler.compile("string((/*/(" + source + "))[1])").load();
+                final XPathSelector selector = executable.load();
                 selector.setContextItem(doc);
                 final XdmItem value = selector.evaluateSingle();
                 final String text = value == null

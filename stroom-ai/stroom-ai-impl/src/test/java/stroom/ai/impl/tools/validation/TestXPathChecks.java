@@ -80,6 +80,20 @@ class TestXPathChecks {
     }
 
     @Test
+    void testAnXPathThatDoesNotCompileIsReportedOnceWithSaxonsMessage() {
+        final List<String> documents = XPathChecks.jsonRecordDocuments(EMBEDDED, JSON_NS);
+        final Map<String, List<String>> inputs = Map.of("*[@key='event'", List.of("EventTime/TimeCreated"));
+
+        assertThat(XPathChecks.checkXPaths(inputs, Map.of(), documents, JSON_NS)).singleElement().asString()
+                .isEqualTo("xpath `*[@key='event'` (used for EventTime/TimeCreated) selects nothing in any of the 2 "
+                           + "sample records (expected \"]\", found \")\").");
+        assertThat(XPathChecks.severalValues(inputs, Map.of(), documents, JSON_NS)).isEmpty();
+        // No record read: nothing is said of it, as no record was tried.
+        assertThat(XPathChecks.checkXPaths(inputs, Map.of(), List.of("not xml"), JSON_NS)).singleElement()
+                .asString().endsWith("selects nothing in any of the 0 sample records.");
+    }
+
+    @Test
     void testAValueInOnlySomeRecordsIsFineAndConditionsAreChecked() {
         final List<String> documents = XPathChecks.jsonRecordDocuments(EMBEDDED, JSON_NS);
         final Map<String, List<String>> inputs = new LinkedHashMap<>();

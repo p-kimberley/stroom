@@ -31,6 +31,7 @@ import stroom.ai.impl.tools.ToolText;
 import stroom.ai.impl.tools.documents.DocumentAccess;
 import stroom.ai.impl.tools.indexing.FieldPlan;
 import stroom.ai.impl.tools.indexing.FieldPlans;
+import stroom.ai.impl.tools.indexing.IndexNamePatterns;
 import stroom.ai.impl.tools.indexing.IndexingHelpers;
 import stroom.ai.impl.tools.indexing.IndexingHelpers.Destination;
 import stroom.ai.impl.tools.indexing.PlannedField;
@@ -77,6 +78,8 @@ class CreateIndexDocTool extends AbstractBuiltInTool {
     static final String DEFAULT_VOLUME_GROUP = "Default Volume Group";
     // The form's question of which Elasticsearch cluster, where Stroom has several.
     static final String CLUSTER_ARG = "cluster";
+    /// The result's key for the pattern an Elastic Index doc searches for an index name with variables.
+    static final String SEARCHED_AS = "searched as";
 
     private final IndexPlans plans;
     private final BuildIndexes buildIndexes;
@@ -272,6 +275,13 @@ class CreateIndexDocTool extends AbstractBuiltInTool {
             if (indexName == null && fieldPlan != null) {
                 indexName = fieldPlan.indexName();
             }
+            // A plan whose index name holds variables, given by its pattern (each variable as *): the name the
+            // pipeline writes to is the plan's; the doc searches the pattern.
+            if (indexName != null && fieldPlan != null && FieldPlan.ELASTICSEARCH.equals(fieldPlan.backend())
+                && !indexName.equals(fieldPlan.indexName())
+                && indexName.equals(IndexNamePatterns.wildcarded(fieldPlan.indexName()))) {
+                indexName = fieldPlan.indexName();
+            }
             String clusterUuid = stringArg(call, CLUSTER_UUID_ARG);
             String why = "";
             if (clusterUuid == null) {
@@ -307,6 +317,7 @@ class CreateIndexDocTool extends AbstractBuiltInTool {
                 target.put("cluster", cluster.getName() + why);
             }
             target.put("index name", indexName);
+            searchedAs(indexName).ifPresent(pattern -> target.put(SEARCHED_AS, pattern));
             refuseUnnamedPipeline(build, indexName);
             // A name not named as the plan's convention names indexes (e.g. the build's name) gives way to the
             // conventional one, at its next free version; the user can still type another in the form.
@@ -384,6 +395,7 @@ class CreateIndexDocTool extends AbstractBuiltInTool {
         final String proposed = indexName;
         if (elastic) {
             indexName = consent.edited(context, INDEX_NAME_ARG, offered);
+            refusePattern(indexName, offered);
         }
         if (preselected != null) {
             // The version offered was worked out for the cluster pre-selected: the one picked is checked again
@@ -420,6 +432,8 @@ class CreateIndexDocTool extends AbstractBuiltInTool {
             // The reply says what was made: otherwise it keeps the index name from before the user's edit, and the
             // agent offers that back to them as what the doc holds.
             target.put("index name", indexName);
+            target.remove(SEARCHED_AS);
+            searchedAs(indexName).ifPresent(pattern -> target.put(SEARCHED_AS, pattern));
         }
         final String docType = IndexingHelpers.INDEX_TYPE.get(backend);
         final DocRef ref = guard.create(docType, name, build, null, false, IndexExamples.ROLE);
@@ -433,7 +447,7 @@ class CreateIndexDocTool extends AbstractBuiltInTool {
             final ElasticIndexDoc doc = write(ElasticIndexDoc.class, ElasticIndexDoc.TYPE, readDoc(ref,
                     ElasticIndexDoc.class).copy()
                     .clusterRef(new DocRef(ElasticClusterDoc.TYPE, cluster.getUuid(), cluster.getName()))
-                    .indexName(indexName)
+                    .indexName(docIndexName(indexName))
                     .timeField(timeField)
                     .build());
             result.put("name", doc.getName());
@@ -469,6 +483,37 @@ class CreateIndexDocTool extends AbstractBuiltInTool {
             }
         }
         return plan.withNext(context, build, result);
+    }
+
+    /// The index name an Elastic Index doc holds for the name its pipeline writes to: the name itself, or, where it
+    /// holds variables (each document's index completed from its values), its pattern with each variable as `*`
+    /// (`windows-events{_suffix}-v1` as `windows-events*-v1`), so one doc, and a dashboard on it, searches every
+    /// index the pipeline writes to.
+    ///
+    /// @param indexName The name the pipeline writes to.
+    /// @return The name the doc holds.
+    static String docIndexName(final String indexName) {
+        return IndexNamePatterns.wildcarded(indexName);
+    }
+
+    // The pattern a doc searches for a name with variables; empty for a name without.
+    private static Optional<String> searchedAs(final String indexName) {
+        final String pattern = docIndexName(indexName);
+        return pattern.equals(indexName)
+                ? Optional.empty()
+                : Optional.of(pattern);
+    }
+
+    // A pattern typed in the form in place of a name with variables: the pipeline writes to a name, each variable in
+    // braces, which the doc's pattern follows; a pattern written as the pipeline's index name names no index.
+    private static void refusePattern(final String typed, final String offered) {
+        if (typed.equals(offered) || !typed.contains("*")) {
+            return;
+        }
+        throw new ToolRefusal("Nothing was made: '" + typed + "', typed in the form, is a pattern, not a name the "
+                              + "indexing pipeline can write to. Type the name with each variable in braces (as '"
+                              + offered + "' has them): the Elastic Index doc then searches it as a pattern, each "
+                              + "variable as *.");
     }
 
     // The next free version of the index name, for a new index: not where a build pipeline already writes to the

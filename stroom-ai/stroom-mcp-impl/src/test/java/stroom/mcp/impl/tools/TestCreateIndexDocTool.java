@@ -24,6 +24,7 @@ import stroom.ai.impl.tools.ToolName;
 import stroom.ai.impl.tools.ToolResult;
 import stroom.ai.impl.tools.ToolSession;
 import stroom.ai.impl.tools.indexing.FieldPlan;
+import stroom.ai.impl.tools.indexing.IndexVariable;
 import stroom.ai.impl.tools.indexing.PlannedField;
 import stroom.ai.impl.tools.sample.ToolJson;
 import stroom.docref.DocRef;
@@ -72,6 +73,47 @@ class TestCreateIndexDocTool {
         assertThat(doc.getIndexName()).isEqualTo("stroom-ecs-twitter-v1");
         assertThat(doc.getClusterRef().getUuid()).isEqualTo("dev");
         assertThat(made.get("test")).isEqualTo(Map.of("result", Map.of("ok", true, "message", "ES_DEV 8.15")));
+    }
+
+    @Test
+    void anIndexNameWithVariablesIsSearchedByItsPattern() {
+        // The pipeline writes each document to the index its variable gives: the doc names the pattern covering
+        // them all, so one dashboard searches every index; the agent may give the name or its pattern.
+        final FieldPlan plan = variablePlan();
+        world.plans.confirm(IndexingWorld.BUILD, plan);
+        for (final String given : List.of("acme{_suffix}-v1", "acme*-v1")) {
+            final Map<String, Object> arguments = elastic(given);
+            arguments.put("name", "ACME-ES " + given.length());
+            arguments.put("plan", plan.toJson());
+
+            final Map<String, Object> made = call(arguments, world.forms(question -> null));
+
+            assertThat(made.get("index name")).isEqualTo("acme{_suffix}-v1");
+            assertThat(made.get(CreateIndexDocTool.SEARCHED_AS)).isEqualTo("acme*-v1");
+            assertThat(made).doesNotContainKey("plan_carried");
+            assertThat(((ElasticIndexDoc) world.world.docs.get(String.valueOf(made.get("uuid")))).getIndexName())
+                    .isEqualTo("acme*-v1");
+        }
+        // The form offers the name the pipeline writes to.
+        assertThat(world.forms.toString()).contains("default=acme{_suffix}-v1");
+    }
+
+    @Test
+    void aPatternTypedInTheFormForAnIndexNameWithVariablesIsRefused() {
+        final FieldPlan plan = variablePlan();
+        world.plans.confirm(IndexingWorld.BUILD, plan);
+        final Map<String, Object> arguments = elastic("acme{_suffix}-v1");
+        arguments.put("plan", plan.toJson());
+
+        final ToolResult refused = ShownFirst.execute(world.createTool(), BuildToolCalls.call(
+                ToolName.CREATE_INDEX_DOC.id(), ToolJson.dumps(arguments)), world.forms(question -> Map.of(
+                "index_name", "acme-*-v1")));
+
+        assertThat(refused.isError()).isTrue();
+        assertThat(refused.text()).startsWith("Nothing was made: 'acme-*-v1', typed in the form, is a pattern");
+        assertThat(world.world.created).isEmpty();
+        assertThat(CreateIndexDocTool.docIndexName("acme-{_suffix}-{_year}")).isEqualTo("acme-*-*");
+        assertThat(CreateIndexDocTool.docIndexName("acme-v1")).isEqualTo("acme-v1");
     }
 
     @Test
@@ -384,6 +426,14 @@ class TestCreateIndexDocTool {
         world.processing.layers("ix", world.processing.layer("ix", "xsltFilter", "XSLTFilter",
                         "elasticIndexingFilter", "ElasticIndexingFilter")
                 .property("elasticIndexingFilter", "indexName", indexName));
+    }
+
+    // A plan whose index name holds a variable: '-rs' for PowerShell's script blocks, '-std' for the rest.
+    private static FieldPlan variablePlan() {
+        return FieldPlan.of("elasticsearch", "acme{_suffix}-v1", "@timestamp", List.of(
+                        PlannedField.of("StreamId", "id", "@StreamId")))
+                .withIndexVariables(List.of(new IndexVariable("_suffix", List.of(new IndexVariable.Case(
+                        "EventDetail/TypeId = '4104'", "'-rs'")), null, "-std")));
     }
 
     private static Map<String, Object> elastic(final String indexName) {

@@ -707,6 +707,111 @@ class TestElasticIndexTemplateService {
     }
 
     @Test
+    void testIndices_eachIndexWithItsStreamsDocumentsAndMapping() throws IOException {
+        // An index name with a variable writes to several indices: each is counted and its mapping read on its own
+        final FakeElastic elastic = new FakeElastic()
+                .ok("/_resolve/index/w*-v1", """
+                        {"indices": [{"name": "w-sysmon-v1"}, {"name": "w-security-v1"}],
+                         "aliases": [], "data_streams": []}""")
+                .ok("/w-security-v1/_count?q=StreamId%3A%2812%20OR%2013%29", """
+                        {"count": 2}""")
+                .ok("/w-security-v1/_mapping", """
+                        {"w-security-v1": {"mappings": {"properties": {"user": {"type": "keyword"}}}}}""")
+                .ok("/w-sysmon-v1/_count?q=StreamId%3A%2812%20OR%2013%29", """
+                        {"count": 1}""")
+                .ok("/w-sysmon-v1/_mapping", """
+                        {"w-sysmon-v1": {"mappings": {"properties": {"user": {"type": "text"}}}}}""");
+
+        final ElasticIndexPresence.Indices indices = service.indices("w*-v1", List.of(12L, 13L), elastic);
+
+        assertThat(indices.known()).isTrue();
+        assertThat(indices.more()).isFalse();
+        assertThat(indices.indices())
+                .extracting(ElasticIndexPresence.ConcreteIndex::name, ElasticIndexPresence.ConcreteIndex::documents,
+                        ElasticIndexPresence.ConcreteIndex::message)
+                .containsExactly(tuple("w-security-v1", 2L, null), tuple("w-sysmon-v1", 1L, null));
+        assertThat(json(indices.indices().get(1).mappings()))
+                .isEqualTo(json("{\"properties\": {\"user\": {\"type\": \"text\"}}}"));
+    }
+
+    @Test
+    void testIndices_aDataStreamByItsOwnNameItsMappingFromItsNewestBackingIndex() throws IOException {
+        // A template making data streams: documents are written to, and counted by, the data stream's name
+        final FakeElastic elastic = new FakeElastic()
+                .ok("/_resolve/index/w*-v1", """
+                        {"indices": [{"name": ".ds-w-rs-v1-2026.12.01-000001", "data_stream": "w-rs-v1"},
+                                     {"name": ".ds-w-rs-v1-2026.12.02-000002", "data_stream": "w-rs-v1"}],
+                         "aliases": [],
+                         "data_streams": [{"name": "w-rs-v1", "backing_indices": [".ds-w-rs-v1-2026.12.01-000001",
+                                           ".ds-w-rs-v1-2026.12.02-000002"]}]}""")
+                .ok("/w-rs-v1/_count?q=StreamId%3A%2812%29", """
+                        {"count": 4}""")
+                .ok("/w-rs-v1/_mapping", """
+                        {".ds-w-rs-v1-2026.12.01-000001": {"mappings": {"properties": {"user": {"type": "text"}}}},
+                         ".ds-w-rs-v1-2026.12.02-000002": {"mappings": {"properties": {"user": {"type": "keyword"}}}}}
+                        """);
+
+        final ElasticIndexPresence.Indices indices = service.indices("w*-v1", List.of(12L), elastic);
+
+        assertThat(indices.indices())
+                .extracting(ElasticIndexPresence.ConcreteIndex::name, ElasticIndexPresence.ConcreteIndex::documents,
+                        ElasticIndexPresence.ConcreteIndex::message)
+                .containsExactly(tuple("w-rs-v1", 4L, null));
+        assertThat(json(indices.indices().getFirst().mappings()))
+                .isEqualTo(json("{\"properties\": {\"user\": {\"type\": \"keyword\"}}}"));
+    }
+
+    @Test
+    void testIndices_everyDocumentWithoutStreams() throws IOException {
+        final FakeElastic elastic = new FakeElastic()
+                .ok("/_resolve/index/w-v1", """
+                        {"indices": [{"name": "w-v1"}]}""")
+                .ok("/w-v1/_count", """
+                        {"count": 7}""")
+                .ok("/w-v1/_mapping", """
+                        {"w-v1": {"mappings": {}}}""");
+
+        assertThat(service.indices("w-v1", List.of(), elastic).indices())
+                .extracting(ElasticIndexPresence.ConcreteIndex::documents)
+                .containsExactly(7L);
+    }
+
+    @Test
+    void testIndices_noneRefusedOrNotOneName() throws IOException {
+        final FakeElastic notFound = new FakeElastic()
+                .respond("/_resolve/index/w*-v1", 404, """
+                        {"error": {"type": "index_not_found_exception", "reason": "no such index"}, "status": 404}""");
+        final FakeElastic refused = new FakeElastic()
+                .forbidden("/_resolve/index/w*-v1", FORBIDDEN_REASON);
+
+        final ElasticIndexPresence.Indices none = service.indices("w*-v1", List.of(1L), notFound);
+        assertThat(none.known()).isTrue();
+        assertThat(none.indices()).isEmpty();
+        final ElasticIndexPresence.Indices forbidden = service.indices("w*-v1", List.of(1L), refused);
+        assertThat(forbidden.known()).isFalse();
+        assertThat(forbidden.message()).isEqualTo(FORBIDDEN_REASON);
+        assertThat(service.indices("a,b", List.of(), refused).message()).isEqualTo("'a,b' is a list of names, so "
+                                                                                    + "its indices aren't listed");
+    }
+
+    @Test
+    void testIndices_countOrMappingRefusedIsSaidForThatIndex() throws IOException {
+        final FakeElastic elastic = new FakeElastic()
+                .ok("/_resolve/index/w-v1", """
+                        {"indices": [{"name": "w-v1"}]}""")
+                .forbidden("/w-v1/_count", FORBIDDEN_REASON)
+                .forbidden("/w-v1/_mapping", FORBIDDEN_REASON);
+
+        final ElasticIndexPresence.ConcreteIndex index = service.indices("w-v1", List.of(), elastic).indices()
+                .getFirst();
+
+        assertThat(index.documents()).isNull();
+        assertThat(index.mappings()).isNull();
+        assertThat(index.message()).isEqualTo("Its documents couldn't be counted: " + FORBIDDEN_REASON
+                                              + "; Its mapping couldn't be read: " + FORBIDDEN_REASON);
+    }
+
+    @Test
     void testConcreteIndices_nothingOfThatName() throws IOException {
         final FakeElastic notFound = new FakeElastic()
                 .respond("/_resolve/index/x-none", 404, """

@@ -37,6 +37,8 @@ import stroom.ai.impl.tools.ToolText;
 import stroom.ai.impl.tools.documents.DocumentAccess;
 import stroom.ai.impl.tools.documents.KeptMapping;
 import stroom.ai.impl.tools.indexing.FieldPlan;
+import stroom.ai.impl.tools.indexing.IndexDestinations;
+import stroom.ai.impl.tools.indexing.IndexNamePatterns;
 import stroom.ai.impl.tools.indexing.IndexTemplates;
 import stroom.ai.impl.tools.indexing.IndexingHelpers;
 import stroom.ai.impl.tools.indexing.TemplateMappings;
@@ -71,6 +73,7 @@ import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -79,7 +82,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /// `verify_index` - verifies indexed events through Stroom, not by querying the backend: a workspace dashboard on the
 /// index doc, made in the build once the user confirms its columns, then the test searches of the sample's streams
@@ -118,6 +125,8 @@ class VerifyIndexTool extends AbstractBuiltInTool {
     static final String ROLE = "Indexing";
     /// The key of a failed verification's checks that didn't pass ([#failedChecks]).
     static final String FAILED = "failed";
+    /// The result's key for each index an index name with variables wrote the streams' documents to, with how many.
+    static final String BY_INDEX = "documents_by_index";
 
     private static final int DEFAULT_RETRIES = 6;
     // The most errors of a failed check given among the failed ones.
@@ -571,7 +580,11 @@ class VerifyIndexTool extends AbstractBuiltInTool {
             }
             if (index.elastic() != null) {
                 dropped(found, source, streamIds, keptPlan.orElse(null));
-                if (NullSafe.isNonBlankString(pipelineUuid)) {
+                // An index name with variables: each index the documents went to counted and checked on its own.
+                final boolean eachIndex = keptPlan.isPresent() && IndexDestinations.of(keptPlan.get()).variable()
+                                          && byIndex(found, index.elastic(), keptPlan.get(), events, streamIds,
+                        pipelineUuid);
+                if (!eachIndex && NullSafe.isNonBlankString(pipelineUuid)) {
                     mistyped(found, pipelineUuid, index.elastic());
                 }
             }
@@ -948,6 +961,213 @@ class VerifyIndexTool extends AbstractBuiltInTool {
         found.put("passed", false);
     }
 
+    // The indices an index name with variables wrote the streams' documents to, read from the cluster with the
+    // Elastic Index doc's cluster: each index's documents of the streams checked against the documents the Events
+    // give it (each event's index evaluated as the indexing XSLT evaluates it), and each index's mapping against the
+    // agreed template. False where the indices can't be read (the checks of the doc as a whole are made instead).
+    @SuppressWarnings("unchecked")
+    private boolean byIndex(final Map<String, Object> found,
+                            final ElasticIndexDoc doc,
+                            final FieldPlan kept,
+                            final EventsExpectations.Sample events,
+                            final List<Long> streamIds,
+                            final String pipelineUuid) {
+        final DocRef cluster = doc.getClusterRef();
+        if (indexPresence == null || cluster == null) {
+            return false;
+        }
+        // The indices the doc searches; the plan kept with a copied pipeline may still name the version it was
+        // copied from, its names then carried over to the doc's.
+        final String planned = IndexNamePatterns.wildcarded(kept.indexName());
+        final String pattern = NullSafe.nonBlankStringElse(doc.getIndexName(), planned);
+        final ElasticIndexPresence.Indices read;
+        try {
+            read = indexPresence.indices(cluster, pattern, streamIds);
+        } catch (final ToolTimeoutException e) {
+            throw e;
+        } catch (final RuntimeException e) {
+            LOGGER.debug(() -> LogUtil.message("Indices of {} not read: {}", pattern, e.getMessage()));
+            return false;
+        }
+        if (read == null || !read.known()) {
+            found.put(BY_INDEX, "not read from the cluster (" + NullSafe.get(read,
+                    ElasticIndexPresence.Indices::message) + "): the index doc's documents are checked as a whole");
+            return false;
+        }
+        final EventsExpectations.ExpectedPerIndex expected = events == null
+                ? new EventsExpectations.ExpectedPerIndex(null, "not counted from the Events: no plan is kept with "
+                                                                + "the indexing XSLT")
+                : renamed(events.expectedPerIndex(streamIds), planned, pattern);
+        final Map<String, Object> check = documentsByIndexCheck(read, expected, pattern);
+        ((List<Map<String, Object>>) found.get("checks")).add(check);
+        if (Boolean.FALSE.equals(check.get("pass")) && !check.containsKey("unproven")) {
+            found.put("passed", false);
+        }
+        final Map<String, Object> counts = new LinkedHashMap<>();
+        read.indices().stream()
+                .filter(concrete -> concrete.documents() == null || concrete.documents() > 0)
+                .forEach(concrete -> counts.put(concrete.name(), concrete.documents() == null
+                        ? "not counted (" + concrete.message() + ")"
+                        : concrete.documents()));
+        found.put(BY_INDEX, counts);
+        if (NullSafe.isNonBlankString(pipelineUuid)) {
+            mistypedByIndex(found, pipelineUuid, read);
+        }
+        return true;
+    }
+
+    /// The documents expected of each index, named as another pattern of the same shape names them: each name's
+    /// parts in place of the pattern's `*`s kept, the literal parts between them those of the other pattern.
+    ///
+    /// @param expected The documents expected of each index, named as `from` gives them.
+    /// @param from     The pattern the names are given by, each variable as `*`.
+    /// @param to       The pattern to name them by.
+    /// @return The documents expected of each index, named by `to`; unknown, saying why, where the two patterns
+    /// differ in how many `*`s they hold, or a name doesn't match `from`.
+    static EventsExpectations.ExpectedPerIndex renamed(final EventsExpectations.ExpectedPerIndex expected,
+                                                       final String from,
+                                                       final String to) {
+        if (expected.counts() == null || Objects.equals(from, to)) {
+            return expected;
+        }
+        final String[] fromParts = from.split("\\*", -1);
+        final String[] toParts = to.split("\\*", -1);
+        final String unknown = "not counted from the Events: the Elastic Index doc's pattern '" + to + "' isn't the "
+                               + "kept plan's '" + from + "'";
+        if (fromParts.length != toParts.length) {
+            return new EventsExpectations.ExpectedPerIndex(null, unknown);
+        }
+        final Pattern shape = Pattern.compile(Arrays.stream(fromParts)
+                .map(Pattern::quote)
+                .collect(Collectors.joining("(.*?)")));
+        final Map<String, Long> counts = new TreeMap<>();
+        for (final Map.Entry<String, Long> entry : expected.counts().entrySet()) {
+            final Matcher matcher = shape.matcher(entry.getKey());
+            if (!matcher.matches()) {
+                return new EventsExpectations.ExpectedPerIndex(null, unknown);
+            }
+            final StringBuilder name = new StringBuilder(toParts[0]);
+            for (int part = 1; part < toParts.length; part++) {
+                name.append(matcher.group(part)).append(toParts[part]);
+            }
+            counts.merge(name.toString(), entry.getValue(), Long::sum);
+        }
+        return new EventsExpectations.ExpectedPerIndex(counts, expected.said());
+    }
+
+    /// The check that each index an index name with variables wrote to holds the documents the Events give it:
+    /// passes where each index's documents of the streams are as many as the Events' events going there (an index
+    /// the Events give none, holding some, fails too); unproven, never failing, where the Events can't say, or an
+    /// index couldn't be counted.
+    ///
+    /// @param read     The indices read from the cluster, each with its documents of the streams.
+    /// @param expected The documents the Events give each index.
+    /// @param pattern  The index name's pattern, each variable as `*`.
+    /// @return The check: `check`, `indices` (each `index`, `documents`, `expected`), `pass`, and `unproven`
+    /// or `next`.
+    static Map<String, Object> documentsByIndexCheck(final ElasticIndexPresence.Indices read,
+                                                     final EventsExpectations.ExpectedPerIndex expected,
+                                                     final String pattern) {
+        final Map<String, Long> counted = new TreeMap<>();
+        final List<String> uncounted = new ArrayList<>();
+        for (final ElasticIndexPresence.ConcreteIndex concrete : read.indices()) {
+            if (concrete.documents() == null) {
+                uncounted.add("'" + concrete.name() + "' (" + concrete.message() + ")");
+            } else if (concrete.documents() > 0) {
+                counted.put(concrete.name(), concrete.documents());
+            }
+        }
+        final Map<String, Long> wanted = expected.counts();
+        final Set<String> names = new TreeSet<>(counted.keySet());
+        if (wanted != null) {
+            names.addAll(wanted.keySet());
+        }
+        final List<Map<String, Object>> rows = new ArrayList<>();
+        boolean same = true;
+        for (final String name : names) {
+            final Map<String, Object> row = new LinkedHashMap<>();
+            row.put("index", name);
+            row.put("documents", counted.getOrDefault(name, 0L));
+            if (wanted != null) {
+                final long want = wanted.getOrDefault(name, 0L);
+                row.put("expected", want);
+                same &= want == counted.getOrDefault(name, 0L);
+            }
+            rows.add(row);
+        }
+        final Map<String, Object> check = new LinkedHashMap<>();
+        check.put("check", "documents of each index the index name's variables give ('" + pattern + "')");
+        check.put("indices", rows);
+        final List<String> unproven = new ArrayList<>();
+        if (wanted == null) {
+            unproven.add(expected.said());
+        }
+        if (!uncounted.isEmpty()) {
+            unproven.add("not counted on the cluster: " + String.join(", ", uncounted));
+        }
+        if (read.more()) {
+            unproven.add("'" + pattern + "' stands for more indices than were read");
+        }
+        if (!unproven.isEmpty()) {
+            check.put("pass", false);
+            check.put(IndexChecks.INDEPENDENT, false);
+            check.put("unproven", String.join("; ", unproven));
+            return check;
+        }
+        check.put("pass", same);
+        check.put("expected_counts", expected.said());
+        if (!same) {
+            check.put("next", "The documents went to other indices, or in other numbers, than the index name's "
+                              + "variables give over the Events (each event's index evaluated as the indexing XSLT "
+                              + "evaluates it): compare each index's documents with expected, and check the "
+                              + "variables' cases and values (draft_index_mapping shows the index names over the "
+                              + "sample), or what else writes to these indices.");
+        }
+        return check;
+    }
+
+    // Each index an index name with variables wrote to, its mapping checked against the agreed template as
+    // mistyped checks the doc's: each index on its own, as each may have had another template apply.
+    @SuppressWarnings("unchecked")
+    private void mistypedByIndex(final Map<String, Object> found,
+                                 final String pipelineUuid,
+                                 final ElasticIndexPresence.Indices read) {
+        final Map<String, Object> agreed;
+        try {
+            agreed = documentAccess.read(new DocRef(PipelineDoc.TYPE, pipelineUuid), PipelineDoc.class)
+                    .flatMap(pipeline -> KeptMapping.readAgreedTemplate(pipeline.getDescription()))
+                    .orElse(Map.of());
+        } catch (final ToolTimeoutException e) {
+            throw e;
+        } catch (final RuntimeException e) {
+            return;
+        }
+        final Map<String, Map<String, String>> byIndex = new LinkedHashMap<>();
+        for (final ElasticIndexPresence.ConcreteIndex concrete : read.indices()) {
+            if (concrete.mappings() == null || concrete.documents() == null || concrete.documents() == 0) {
+                continue;
+            }
+            try {
+                final Map<String, Object> mappings = JsonValues.map(ToolJson.loads(concrete.mappings()));
+                if (mappings == null) {
+                    continue;
+                }
+                final Map<String, String> mapped = new LinkedHashMap<>();
+                TemplateMappings.readMapping(mappings).fields().forEach((field, spec) ->
+                        mapped.put(field, TemplateFit.typeOf(spec)));
+                byIndex.put(concrete.name(), mapped);
+            } catch (final RuntimeException e) {
+                LOGGER.debug(() -> LogUtil.message("Mapping of {} not read: {}", concrete.name(), e.getMessage()));
+            }
+        }
+        mistypedCheck(agreed, byIndex, true).ifPresent(check -> {
+            if (Boolean.FALSE.equals(check.get("pass"))) {
+                found.put("passed", false);
+            }
+            ((List<Map<String, Object>>) found.get("checks")).add(check);
+        });
+    }
+
     // Each field the agreed index template maps explicitly is mapped in the index as the plan types it, or as a type
     // of its family (noted): read from the index's mapping as it is, as the template applying may be the user's own,
     // committed by hand, which leaves fields to the cluster's dynamic rules (Elasticsearch can't say how before a
@@ -981,36 +1201,60 @@ class VerifyIndexTool extends AbstractBuiltInTool {
     /// @return The check, where a field is mapped otherwise or the user's own template was committed in the agreed
     /// one's place; else empty (also where either can't be read).
     static Optional<Map<String, Object>> mistypedCheck(final Map<String, Object> agreed, final ElasticIndexDoc doc) {
-        final Optional<TemplateMappings.Mapping> planned = TemplateReviews.agreedFields(agreed);
         final Map<String, String> mapped = new LinkedHashMap<>();
         NullSafe.list(doc.getFields()).stream()
                 .filter(field -> field.getFldName() != null && NullSafe.isNonBlankString(field.getNativeType()))
                 .forEach(field -> mapped.put(field.getFldName(), field.getNativeType().toLowerCase(Locale.ROOT)));
-        if (planned.isEmpty() || mapped.isEmpty()) {
+        final Map<String, Map<String, String>> byIndex = new LinkedHashMap<>();
+        byIndex.put(NullSafe.string(doc.getIndexName()), mapped);
+        return mistypedCheck(agreed, byIndex, false);
+    }
+
+    /// As [#mistypedCheck(Map, ElasticIndexDoc)], for the indices given, each with its fields' types: for an index
+    /// name with variables, each index it wrote to, each line naming its index.
+    ///
+    /// @param agreed   The agreed template, as kept with the indexing pipeline; empty for none.
+    /// @param byIndex  Each index's fields' types (Elasticsearch's, lower case), by index name.
+    /// @param perIndex True to name the index in each line (several indices from one index name).
+    /// @return The check, as [#mistypedCheck(Map, ElasticIndexDoc)] gives it; else empty.
+    static Optional<Map<String, Object>> mistypedCheck(final Map<String, Object> agreed,
+                                                       final Map<String, Map<String, String>> byIndex,
+                                                       final boolean perIndex) {
+        final Optional<TemplateMappings.Mapping> planned = TemplateReviews.agreedFields(agreed);
+        if (planned.isEmpty() || byIndex.values().stream().allMatch(Map::isEmpty)) {
             return Optional.empty();
         }
         final List<String> wrong = new ArrayList<>();
         final List<String> noted = new ArrayList<>();
-        planned.get().fields().forEach((field, spec) -> {
-            final String type = TemplateFit.typeOf(spec);
-            final String actual = mapped.get(field);
-            if (TemplateFit.isContainer(type) || actual == null) {
-                return;
-            }
-            switch (TemplateFit.kin(type, actual)) {
-                case FAMILY -> noted.add(TemplateFit.familyNote(field, type, actual));
-                case OTHER -> wrong.add(field + ": mapped " + actual + " in the index, the plan maps " + type);
-                default -> {
-                    // As planned.
+        byIndex.forEach((indexName, mapped) -> {
+            final String in = perIndex
+                    ? "'" + indexName + "' "
+                    : "";
+            planned.get().fields().forEach((field, spec) -> {
+                final String type = TemplateFit.typeOf(spec);
+                final String actual = mapped.get(field);
+                if (TemplateFit.isContainer(type) || actual == null) {
+                    return;
                 }
-            }
+                switch (TemplateFit.kin(type, actual)) {
+                    case FAMILY -> noted.add(in + TemplateFit.familyNote(field, type, actual));
+                    case OTHER -> wrong.add(in + field + ": mapped " + actual + " in the index, the plan maps "
+                                            + type);
+                    default -> {
+                        // As planned.
+                    }
+                }
+            });
         });
+        final String indices = String.join(", ", byIndex.keySet().stream().map(name -> "'" + name + "'").toList());
         final Object theirs = agreed.get(TemplateReviews.COMMITTED_AS);
         if (wrong.isEmpty() && theirs == null) {
             return Optional.empty();
         }
         final Map<String, Object> check = new LinkedHashMap<>();
-        check.put("check", "each field the agreed index template maps is mapped in the index as the plan types it");
+        check.put("check", perIndex
+                ? "each field the agreed index template maps is mapped in each index as the plan types it"
+                : "each field the agreed index template maps is mapped in the index as the plan types it");
         if (!wrong.isEmpty()) {
             check.put("mistyped", wrong);
         }
@@ -1019,7 +1263,7 @@ class VerifyIndexTool extends AbstractBuiltInTool {
         }
         check.put("pass", wrong.isEmpty());
         if (!wrong.isEmpty()) {
-            check.put("next", "The index template applying to '" + doc.getIndexName() + "'"
+            check.put("next", "The index template applying to " + indices
                               + (theirs == null
                     ? ""
                     : " (the user's own, '" + theirs + "')")

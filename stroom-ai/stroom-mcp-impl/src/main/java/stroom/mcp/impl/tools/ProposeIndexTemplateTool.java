@@ -32,6 +32,7 @@ import stroom.ai.impl.tools.ToolText;
 import stroom.ai.impl.tools.indexing.EcsSchema;
 import stroom.ai.impl.tools.indexing.ExampleTemplates;
 import stroom.ai.impl.tools.indexing.FieldPlan;
+import stroom.ai.impl.tools.indexing.IndexDestinations;
 import stroom.ai.impl.tools.indexing.IndexTemplates;
 import stroom.ai.impl.tools.indexing.IndexTemplates.NamedTemplate;
 import stroom.ai.impl.tools.indexing.IndexingHelpers;
@@ -472,7 +473,9 @@ class ProposeIndexTemplateTool extends AbstractBuiltInTool {
             timeNote = stream.note();
         }
         final Map<String, Object> composed = TemplateMappings.compose(body, components).body();
-        final Map<String, Object> check = TemplateCheck.compare(composed, documents.docs(), index, ecs);
+        // An index name with variables: the template is checked to cover each index the plan says it writes to.
+        final Map<String, Object> check = TemplateCheck.compare(composed, documents.docs(), index,
+                IndexDestinations.of(index, plan.indexVariables()), ecs);
         if (example == null) {
             notes = new ArrayList<>();
             notes.add("built from the field plan alone: the user has no example index template");

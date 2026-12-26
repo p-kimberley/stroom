@@ -31,6 +31,7 @@ import stroom.ai.impl.tools.ToolSchema.ObjectSchema;
 import stroom.ai.impl.tools.ToolText;
 import stroom.ai.impl.tools.indexing.EcsSchema;
 import stroom.ai.impl.tools.indexing.ExampleTemplates;
+import stroom.ai.impl.tools.indexing.IndexDestinations;
 import stroom.ai.impl.tools.indexing.IndexTemplates;
 import stroom.ai.impl.tools.indexing.IndexTemplates.NamedTemplate;
 import stroom.ai.impl.tools.indexing.IndexingHelpers;
@@ -272,7 +273,12 @@ class CheckIndexTemplateTool extends AbstractBuiltInTool {
                                      + "documents it writes");
         final TemplatePipelines.Documents documents = pipelines.documents(context, pipelineUuid, streamIds,
                 maxRecords, ToolName.CHECK_INDEX_TEMPLATE.id());
-        final Map<String, Object> result = TemplateCheck.compare(composed.body(), documents.docs(), index, ecs);
+        // An index name with variables: the template is checked to cover each index the kept plan says it writes to.
+        final IndexDestinations.Known destinations = plans.kept(pipelineUuid)
+                .map(keptPlan -> IndexDestinations.of(index, keptPlan.indexVariables()))
+                .orElse(null);
+        final Map<String, Object> result = TemplateCheck.compare(composed.body(), documents.docs(), index,
+                destinations, ecs);
         final List<String> notes = new ArrayList<>(ruled);
         filled.note().ifPresent(notes::add);
         notes.addAll(IndexingHelpers.componentNotes(composed.missing()));

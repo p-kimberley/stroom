@@ -624,9 +624,11 @@ class CopyPipelineTool extends AbstractBuiltInTool {
         final Map<String, String> indexDocs = new LinkedHashMap<>();
         final Map<String, String> indexDocOriginals = new LinkedHashMap<>();
         for (final ProductionIndexes.Claim claim : productionIndexes.claims(build, oldIndex)) {
-            // A doc naming exactly the old index (one naming a single index a {variable} stands for is left: the
-            // new version's name for it isn't known).
-            if (ElasticIndexDoc.TYPE.equals(claim.doc().getType()) && claim.indexName().equalsIgnoreCase(oldIndex)) {
+            // A doc naming exactly the old index, or its pattern where the name holds variables (each variable as *);
+            // one naming a single index a {variable} stands for is left: the new version's name for it isn't known.
+            if (ElasticIndexDoc.TYPE.equals(claim.doc().getType())
+                && (claim.indexName().equalsIgnoreCase(oldIndex)
+                    || claim.indexName().equalsIgnoreCase(CreateIndexDocTool.docIndexName(oldIndex)))) {
                 indexDocs.put(claim.doc().getUuid(), VersionNames.following(claim.doc().getName(), from, to,
                         held));
                 indexDocOriginals.put(claim.doc().getUuid(), claim.doc().getName());
@@ -756,7 +758,7 @@ class CopyPipelineTool extends AbstractBuiltInTool {
             final Object saved = handler.writeDocument(fresh.copy()
                     .clusterRef(original.getClusterRef())
                     .description(original.getDescription())
-                    .indexName(settled.indexName())
+                    .indexName(CreateIndexDocTool.docIndexName(settled.indexName()))
                     .searchSlices(original.getSearchSlices())
                     .searchScrollSize(original.getSearchScrollSize())
                     .fields(original.getFields())

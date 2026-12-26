@@ -471,7 +471,7 @@ class TemplateReviews {
     Optional<ClusterTemplates.OnCluster> appliesAsGiven(final String pipelineUuid,
                                                         final Map<String, Object> destination,
                                                         final Map<String, Object> body) {
-        final ClusterTemplates.OnCluster onCluster = clusterTemplates.read(destination);
+        final ClusterTemplates.OnCluster onCluster = clusterTemplates.read(destination, pipelineUuid);
         if (onCluster.state() != ClusterTemplates.State.APPLIES || NullSafe.isBlankString(onCluster.body())) {
             return Optional.empty();
         }
@@ -594,7 +594,7 @@ class TemplateReviews {
         final String devTools = NullSafe.string((String) result.get("dev_tools"));
         final Object cluster = destination.get("cluster");
         final Object index = destination.get("index name");
-        final ClusterTemplates.OnCluster onCluster = clusterTemplates.read(destination);
+        final ClusterTemplates.OnCluster onCluster = clusterTemplates.read(destination, pipelineUuid);
         if (committed(onCluster, name)) {
             return committed(result, name, cluster, index, onCluster);
         }
@@ -644,7 +644,7 @@ class TemplateReviews {
         // component templates); one that doesn't fit is shown above the same question, asked again. While the
         // cluster shows neither, the user is asked again in the same call whether to check again (the admin may not
         // have finished), up to the most asks.
-        ClusterTemplates.OnCluster now = clusterTemplates.read(destination);
+        ClusterTemplates.OnCluster now = clusterTemplates.read(destination, pipelineUuid);
         for (int asks = 1; asks <= MAX_COMMIT_ASKS && !committed(now, name); asks++) {
             final Optional<TemplateFit.Fit> fit = fitInstead(now, name, pipelineUuid);
             if (fit.isPresent() && fit.get().fits()) {
@@ -684,7 +684,7 @@ class TemplateReviews {
                                      + "is answered");
                 return result;
             }
-            now = clusterTemplates.read(destination);
+            now = clusterTemplates.read(destination, pipelineUuid);
         }
         if (committed(now, name)) {
             result.remove(UserActionEntries.USER_ACTIONS);
@@ -725,6 +725,9 @@ class TemplateReviews {
     private Optional<TemplateFit.Fit> fitInstead(final ClusterTemplates.OnCluster onCluster,
                                                  final String name,
                                                  final String pipelineUuid) {
+        if (onCluster.several()) {
+            return fitEach(onCluster, name, pipelineUuid);
+        }
         if (onCluster.state() != ClusterTemplates.State.APPLIES || name.equals(onCluster.applies())
             || NullSafe.isBlankString(onCluster.body())) {
             return Optional.empty();
@@ -746,6 +749,52 @@ class TemplateReviews {
         final boolean mapsAny = planned.get().fields().keySet().stream().anyMatch(theirs.get().fields()::containsKey);
         return mapsAny
                 ? Optional.of(fit)
+                : Optional.empty();
+    }
+
+    /// Where several templates apply, each to some of the indices an index name with variables writes to (one per
+    /// retention, say): each other than the agreed one checked against the agreed template's explicit fields as a
+    /// single template applying in its place is, and what each says put together, each line naming its template
+    /// and indices.
+    ///
+    /// @param onCluster    What was read for each index ([ClusterTemplates.OnCluster#each()]).
+    /// @param name         The agreed template's name.
+    /// @param pipelineUuid The indexing pipeline the agreed template is kept with.
+    /// @return What the templates' fit says, each line prefixed `'template' ('index', ...): `; empty where none but
+    /// the agreed one applies, or none of the others can be checked.
+    Optional<TemplateFit.Fit> fitEach(final ClusterTemplates.OnCluster onCluster,
+                                              final String name,
+                                              final String pipelineUuid) {
+        final Map<String, List<String>> indicesOf = new LinkedHashMap<>();
+        final Map<String, ClusterTemplates.OnCluster> readOf = new LinkedHashMap<>();
+        onCluster.each().forEach((index, read) -> {
+            if (read.applies() != null && !name.equals(read.applies())) {
+                indicesOf.computeIfAbsent(read.applies(), key -> new ArrayList<>()).add(index);
+                readOf.putIfAbsent(read.applies(), read);
+            }
+        });
+        final List<String> refused = new ArrayList<>();
+        final List<String> noted = new ArrayList<>();
+        final List<String> dynamic = new ArrayList<>();
+        final List<String> unchecked = new ArrayList<>();
+        final List<String> unread = new ArrayList<>();
+        boolean any = false;
+        for (final Map.Entry<String, ClusterTemplates.OnCluster> entry : readOf.entrySet()) {
+            final Optional<TemplateFit.Fit> fit = fitInstead(entry.getValue(), name, pipelineUuid);
+            if (fit.isEmpty()) {
+                continue;
+            }
+            any = true;
+            final String where = "'" + entry.getKey() + "' (" + String.join(", ", indicesOf.get(entry.getKey())
+                    .stream().map(index -> "'" + index + "'").toList()) + "): ";
+            fit.get().refused().forEach(line -> refused.add(where + line));
+            fit.get().noted().forEach(line -> noted.add(where + line));
+            fit.get().dynamic().forEach(line -> dynamic.add(where + line));
+            fit.get().unchecked().forEach(line -> unchecked.add(where + line));
+            fit.get().unread().forEach(line -> unread.add(where + line));
+        }
+        return any
+                ? Optional.of(new TemplateFit.Fit(refused, noted, dynamic, unchecked, unread))
                 : Optional.empty();
     }
 
@@ -911,7 +960,8 @@ class TemplateReviews {
                       + index + "' over it (a higher priority): the cluster admin decides which is meant"
                     : "'" + name + "' is not on cluster " + cluster + " yet: '" + onCluster.applies()
                       + "' applies to '" + index + "' now";
-            case NONE -> "no index template matching '" + index + "' is on cluster " + cluster + " yet";
+            case NONE -> "no index template matching '" + index + "'" + onCluster.uncoveredSaid() + " is on cluster "
+                         + cluster + " yet";
             case UNKNOWN -> "not known: " + onCluster.why();
         };
     }

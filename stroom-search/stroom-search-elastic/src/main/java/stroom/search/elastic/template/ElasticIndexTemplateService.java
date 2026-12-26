@@ -21,6 +21,7 @@ import stroom.ai.api.ElasticIndexPresence.Presence;
 import stroom.ai.api.ElasticIndexPresence.State;
 import stroom.ai.api.ElasticIndexPresence.Templates;
 import stroom.ai.api.ElasticIndexResolver;
+import stroom.search.elastic.shared.ElasticIndexConstants;
 import stroom.search.elastic.template.ElasticIndexTemplatesResponse.ComponentTemplate;
 import stroom.search.elastic.template.ElasticIndexTemplatesResponse.IndexTemplate;
 import stroom.search.elastic.template.ElasticIndexTemplatesResponse.OverlappingTemplate;
@@ -66,6 +67,9 @@ import java.util.stream.Collectors;
 /// holds ([#presence]), from the same `_resolve/index` request, and which concrete indices an index name stands for
 /// ([#concreteIndices]), so Stroom AI can tell two Elastic Index docs over the same indices.
 public class ElasticIndexTemplateService {
+
+    /// The most concrete indices [#indices] reads.
+    public static final int MOST_INDICES = 100;
 
     private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(ElasticIndexTemplateService.class);
 
@@ -251,6 +255,100 @@ public class ElasticIndexTemplateService {
             backing.indices().forEach(index -> addIfAbsent(indices, index));
         }
         return ElasticIndexResolver.Resolved.of(cluster, indices);
+    }
+
+    /// The concrete indices an index name or pattern stands for on the cluster ([#concreteIndices]), each with how many
+    /// documents of the given streams it holds (`_count` with a query on `StreamId`) and its mapping (`_mapping`).
+    /// A cluster that refuses or answers unreadably gives the indices not known, or a single index's count or mapping
+    /// not known, with why.
+    ///
+    /// @param indexName  An index name or pattern, e.g. `windows-events*-v1`.
+    /// @param streamIds  The streams whose documents are counted; empty to count every document.
+    /// @param elasticGet Makes the GET requests to the cluster.
+    /// @return The indices, at most [#MOST_INDICES] of them, or why they aren't known.
+    /// @throws IOException If the cluster could not be reached at all.
+    public ElasticIndexPresence.Indices indices(final String indexName,
+                                                final List<Long> streamIds,
+                                                final ElasticGet elasticGet) throws IOException {
+        final String notOneName = notOneName(indexName);
+        if (notOneName != null) {
+            return ElasticIndexPresence.Indices.unknown(LogUtil.message("'{}' is {}, so its indices aren't listed",
+                    indexName, notOneName));
+        }
+        // The names documents are written to: a data stream by its own name (its backing indices behind it), an
+        // index by its own.
+        final ElasticGetResponse response = elasticGet.get("/_resolve/index/" + encode(indexName));
+        final Map<String, List<String>> written;
+        if (response.isSuccess()) {
+            try {
+                written = resolveCandidates(JsonUtil.getMapper().readTree(response.body()));
+            } catch (final JacksonException e) {
+                return ElasticIndexPresence.Indices.unknown(unreadableMessage("_resolve/index", e));
+            }
+        } else if (isIndexNotFound(response)) {
+            written = Map.of();
+        } else {
+            return ElasticIndexPresence.Indices.unknown(resolveFailureMessage(response));
+        }
+        final List<String> names = written.keySet().stream().sorted().toList();
+        final List<ElasticIndexPresence.ConcreteIndex> out = new ArrayList<>();
+        for (final String name : names.subList(0, Math.min(MOST_INDICES, names.size()))) {
+            out.add(concreteIndex(name, written.get(name), streamIds, elasticGet));
+        }
+        return ElasticIndexPresence.Indices.of(out, names.size() > MOST_INDICES);
+    }
+
+    // One index's (or data stream's) count of the streams' documents and its mapping (a data stream's from its newest
+    // backing index), each with why where it isn't known.
+    private ElasticIndexPresence.ConcreteIndex concreteIndex(final String name,
+                                                             final List<String> backing,
+                                                             final List<Long> streamIds,
+                                                             final ElasticGet elasticGet) throws IOException {
+        final List<String> messages = new ArrayList<>();
+        final String query = NullSafe.list(streamIds).isEmpty()
+                ? ""
+                : "?q=" + encode(ElasticIndexConstants.STREAM_ID + ":(" + streamIds.stream()
+                        .map(String::valueOf)
+                        .collect(Collectors.joining(" OR ")) + ")");
+        final ElasticGetResponse counted = elasticGet.get("/" + encode(name) + "/_count" + query);
+        Long documents = null;
+        if (counted.isSuccess()) {
+            try {
+                final OptionalLong count = toLong(JsonUtil.getMapper().readTree(counted.body()).path("count"));
+                if (count.isPresent()) {
+                    documents = count.getAsLong();
+                } else {
+                    messages.add("The _count response from Elasticsearch gave no count");
+                }
+            } catch (final JacksonException e) {
+                messages.add(unreadableMessage("_count", e));
+            }
+        } else {
+            messages.add(LogUtil.message("Its documents couldn't be counted: {}", errorMessage(counted)));
+        }
+        final ElasticGetResponse mapped = elasticGet.get("/" + encode(name) + "/_mapping");
+        String mappings = null;
+        if (mapped.isSuccess()) {
+            try {
+                final JsonNode root = JsonUtil.getMapper().readTree(mapped.body());
+                final String keyed = root.has(name) || NullSafe.isEmptyCollection(backing)
+                        ? name
+                        : backing.getLast();
+                final JsonNode mapping = root.path(keyed).path("mappings");
+                if (mapping.isObject()) {
+                    mappings = toJson(mapping);
+                } else {
+                    messages.add("The _mapping response from Elasticsearch gave no mapping for '" + name + "'");
+                }
+            } catch (final JacksonException e) {
+                messages.add(unreadableMessage("_mapping", e));
+            }
+        } else {
+            messages.add(LogUtil.message("Its mapping couldn't be read: {}", errorMessage(mapped)));
+        }
+        return new ElasticIndexPresence.ConcreteIndex(name, documents, mappings, messages.isEmpty()
+                ? null
+                : String.join("; ", messages));
     }
 
     /// Whether a name matches an Elasticsearch index pattern, as Elasticsearch matches them: `*` stands for

@@ -17,6 +17,7 @@
 package stroom.mcp.impl.tools;
 
 import stroom.ai.api.ElasticIgnoredFields;
+import stroom.ai.api.ElasticIndexPresence;
 import stroom.ai.api.ElasticIndexPresence.Presence;
 import stroom.ai.api.ElasticIndexPresence.State;
 import stroom.ai.api.ElasticIndexTemplates;
@@ -285,6 +286,95 @@ class TestVerifyIndexTool {
         // Nothing to compare: no agreed template, or no types read.
         assertThat(VerifyIndexTool.mistypedCheck(Map.of(), doc)).isEmpty();
         assertThat(VerifyIndexTool.mistypedCheck(agreed, doc.copy().fields(List.of()).build())).isEmpty();
+    }
+
+    @Test
+    void eachIndexAnIndexNameWithVariablesWroteToHoldsTheDocumentsTheEventsGiveIt() {
+        final ElasticIndexPresence.Indices read = ElasticIndexPresence.Indices.of(List.of(
+                new ElasticIndexPresence.ConcreteIndex("w-security-v1", 2L, "{}", null),
+                new ElasticIndexPresence.ConcreteIndex("w-sysmon-v1", 1L, "{}", null),
+                // Matched by the pattern, holding none of the streams' documents: not listed.
+                new ElasticIndexPresence.ConcreteIndex("w-old-v1", 0L, "{}", null)), false);
+
+        final Map<String, Object> passed = VerifyIndexTool.documentsByIndexCheck(read,
+                new EventsExpectations.ExpectedPerIndex(Map.of("w-security-v1", 2L, "w-sysmon-v1", 1L), "counted"),
+                "w*-v1");
+
+        assertThat(passed).containsEntry("pass", true)
+                .containsEntry("check", "documents of each index the index name's variables give ('w*-v1')")
+                .containsEntry("indices", List.of(
+                        Map.of("index", "w-security-v1", "documents", 2L, "expected", 2L),
+                        Map.of("index", "w-sysmon-v1", "documents", 1L, "expected", 1L)))
+                .doesNotContainKey("unproven");
+
+        // A document in the wrong index, and an index the Events give documents to that has none: failed.
+        final Map<String, Object> failed = VerifyIndexTool.documentsByIndexCheck(read,
+                new EventsExpectations.ExpectedPerIndex(Map.of("w-security-v1", 3L, "w-rs-v1", 0L), "counted"),
+                "w*-v1");
+        assertThat(failed).containsEntry("pass", false).containsKey("next").doesNotContainKey("unproven");
+        assertThat(failed.get("indices")).isEqualTo(List.of(
+                Map.of("index", "w-rs-v1", "documents", 0L, "expected", 0L),
+                Map.of("index", "w-security-v1", "documents", 2L, "expected", 3L),
+                Map.of("index", "w-sysmon-v1", "documents", 1L, "expected", 0L)));
+    }
+
+    @Test
+    void theDocumentsExpectedOfEachIndexAreNamedAsTheDocsPatternNamesThem() {
+        // A copied pipeline's kept plan may still name the version it was copied from.
+        final EventsExpectations.ExpectedPerIndex expected = new EventsExpectations.ExpectedPerIndex(Map.of(
+                "w-security-v1", 2L, "w-sysmon-v1", 1L), "counted");
+
+        assertThat(VerifyIndexTool.renamed(expected, "w*-v1", "w*-v2").counts())
+                .isEqualTo(Map.of("w-security-v2", 2L, "w-sysmon-v2", 1L));
+        assertThat(VerifyIndexTool.renamed(expected, "w*-v1", "w*-v1")).isSameAs(expected);
+        final EventsExpectations.ExpectedPerIndex other = VerifyIndexTool.renamed(expected, "w*-v1", "w*-*-v2");
+        assertThat(other.counts()).isNull();
+        assertThat(other.said()).isEqualTo("not counted from the Events: the Elastic Index doc's pattern 'w*-*-v2' "
+                                           + "isn't the kept plan's 'w*-v1'");
+    }
+
+    @Test
+    void eachIndexsDocumentsAreUnprovenWhereTheEventsOrTheClusterCantSay() {
+        final ElasticIndexPresence.Indices read = ElasticIndexPresence.Indices.of(List.of(
+                new ElasticIndexPresence.ConcreteIndex("w-security-v1", 2L, "{}", null)), false);
+
+        final Map<String, Object> longer = VerifyIndexTool.documentsByIndexCheck(read,
+                new EventsExpectations.ExpectedPerIndex(null, "not counted from the Events: stream 6 (longer)"),
+                "w*-v1");
+        assertThat(longer).containsEntry("pass", false).containsEntry("independent", false)
+                .containsEntry("unproven", "not counted from the Events: stream 6 (longer)")
+                .containsEntry("indices", List.of(Map.of("index", "w-security-v1", "documents", 2L)));
+
+        final Map<String, Object> uncounted = VerifyIndexTool.documentsByIndexCheck(
+                ElasticIndexPresence.Indices.of(List.of(new ElasticIndexPresence.ConcreteIndex("w-sysmon-v1", null,
+                        null, "refused")), true),
+                new EventsExpectations.ExpectedPerIndex(Map.of("w-sysmon-v1", 1L), "counted"), "w*-v1");
+        assertThat(uncounted).containsEntry("pass", false)
+                .containsEntry("unproven", "not counted on the cluster: 'w-sysmon-v1' (refused); 'w*-v1' stands for "
+                                           + "more indices than were read");
+    }
+
+    @Test
+    void eachIndexIsCheckedForFieldsMappedOtherwiseThanThePlan() {
+        final Map<String, Object> agreed = Map.of("dev_tools", """
+                PUT _index_template/acme
+                {"index_patterns": ["w*-v1"], "template": {"mappings": {"properties": {
+                 "user": {"properties": {"name": {"type": "keyword"}}}}}}}""");
+        final Map<String, Map<String, String>> byIndex = new LinkedHashMap<>();
+        byIndex.put("w-security-v1", Map.of("user.name", "keyword"));
+        byIndex.put("w-sysmon-v1", Map.of("user.name", "text"));
+
+        final Map<String, Object> check = VerifyIndexTool.mistypedCheck(agreed, byIndex, true).orElseThrow();
+
+        assertThat(check).containsEntry("pass", false)
+                .containsEntry("check", "each field the agreed index template maps is mapped in each index as the "
+                                        + "plan types it")
+                .containsEntry("mistyped", List.of("'w-sysmon-v1' user.name: mapped text in the index, the plan "
+                                                   + "maps keyword"));
+        assertThat(String.valueOf(check.get("next"))).startsWith("The index template applying to 'w-security-v1', "
+                                                                 + "'w-sysmon-v1' left these fields");
+        byIndex.put("w-sysmon-v1", Map.of("user.name", "keyword"));
+        assertThat(VerifyIndexTool.mistypedCheck(agreed, byIndex, true)).isEmpty();
     }
 
     @Test

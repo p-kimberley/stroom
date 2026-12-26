@@ -24,6 +24,7 @@ import stroom.ai.impl.tools.indexing.PlannedField;
 import stroom.ai.impl.tools.indexing.PlannedValues;
 import stroom.ai.impl.tools.streams.StreamReader;
 import stroom.ai.impl.tools.streams.StreamSummaries;
+import stroom.ai.impl.tools.validation.XsltExpressions;
 import stroom.query.api.ExpressionOperator;
 import stroom.query.api.ExpressionOperator.Op;
 import stroom.query.api.ExpressionTerm.Condition;
@@ -40,7 +41,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.regex.Pattern;
 
 /// What verify_index's searches must find, counted from the Events streams verified rather than taken from the agent or
@@ -246,6 +249,15 @@ class EventsExpectations {
 
     }
 
+    /// The documents each index an index name with variables writes to must hold for the streams verified, counted
+    /// from the Events.
+    ///
+    /// @param counts Each index's documents, by index name, or null when they can't be counted.
+    /// @param said   Where the counts came from, or why there are none, for the user.
+    record ExpectedPerIndex(Map<String, Long> counts, String said) {
+
+    }
+
     /// A count of what a search must find, from the Events.
     ///
     /// @param count  The documents it must find, or null when it can't be counted from the Events.
@@ -319,6 +331,48 @@ class EventsExpectations {
                                                 + (drops
                     ? ", the events drop_when leaves out not counted"
                     : "") + ")");
+        }
+
+        /// The documents each index gets, for an index name with variables (each document's index completed from
+        /// its values): each event's index evaluated as the indexing XSLT evaluates it ([PlannedValues#indexNames()]),
+        /// counted over the indexed events of the streams verified. Only a stream read whole can be counted so: the
+        /// variables of the events unread aren't known, so a longer stream leaves the counts unproven, never a
+        /// failure.
+        ///
+        /// @param streamIds The Events streams verified.
+        /// @return Each index's documents, or why they aren't known.
+        ExpectedPerIndex expectedPerIndex(final List<Long> streamIds) {
+            final Map<Long, Part> byStream = new LinkedHashMap<>();
+            parts.forEach(part -> byStream.put(part.streamId(), part));
+            final List<String> unknown = new ArrayList<>();
+            final Map<String, Long> counts = new TreeMap<>();
+            for (final long streamId : streamIds) {
+                final Part part = byStream.get(streamId);
+                if (part == null) {
+                    unknown.add(Objects.requireNonNullElse(unreadWhy(streamId), "stream " + streamId
+                                                                                 + " (not read)"));
+                } else if (part.values().unreadable() != null) {
+                    unknown.add("stream " + streamId + " (the plan's " + part.values().unreadable() + ")");
+                } else if (!part.whole()) {
+                    unknown.add("stream " + streamId + " (longer than the events read, and the index name's "
+                                + "variables can't be evaluated over the rest unread)");
+                } else {
+                    try {
+                        part.values().indexNames().forEach((name, events) -> counts.merge(name, (long) events,
+                                Long::sum));
+                    } catch (final XsltExpressions.Failure e) {
+                        unknown.add("stream " + streamId + " (an index variable fails on its events: "
+                                    + e.getMessage() + ")");
+                    }
+                }
+            }
+            if (!unknown.isEmpty()) {
+                return new ExpectedPerIndex(null, "not counted from the Events: " + String.join("; ", unknown)
+                                                  + ". Each index's documents are counted, but don't count towards "
+                                                  + "passing.");
+            }
+            return new ExpectedPerIndex(counts, "counted from the Events, each event's index evaluated as the "
+                                                + "indexing XSLT evaluates its index name's variables");
         }
 
         // Why a stream wasn't read, where it says its records' events aren't known; null when it was read, or wasn't

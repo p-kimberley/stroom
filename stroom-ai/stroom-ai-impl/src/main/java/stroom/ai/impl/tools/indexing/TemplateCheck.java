@@ -151,6 +151,24 @@ public final class TemplateCheck {
                                               final List<Map<String, Object>> docs,
                                               final String indexName,
                                               final EcsSchema ecs) {
+        return compare(body, docs, indexName, null, ecs);
+    }
+
+    /// Checks an index template against the documents an indexing pipeline writes, its index_patterns against every
+    /// index a name with variables is known to write to.
+    ///
+    /// @param body         The index template's body (or a mapping, as `{template: {mappings}}`).
+    /// @param docs         The documents, as read by [#jsonXmlDocuments(String)].
+    /// @param indexName    The pipeline's index, or null.
+    /// @param destinations The concrete indices the index name stands for, as the plan tells them
+    ///                     ([IndexDestinations#of(FieldPlan)]); null to match the name as it is.
+    /// @param ecs          The Elastic Common Schema, for a template composing ecs@mappings.
+    /// @return As [#compare(Map, List, String, EcsSchema)].
+    public static Map<String, Object> compare(final Map<String, Object> body,
+                                              final List<Map<String, Object>> docs,
+                                              final String indexName,
+                                              final IndexDestinations.Known destinations,
+                                              final EcsSchema ecs) {
         final List<String> blocking = new ArrayList<>();
         final List<Map<String, Object>> changes = new ArrayList<>();
         final List<String> notes = new ArrayList<>();
@@ -160,6 +178,15 @@ public final class TemplateCheck {
                 : JsonValues.strings(givenPatterns);
         if (!body.containsKey("index_patterns")) {
             notes.add("a mapping, not an index template: which indices it covers is not checked");
+        } else if (JsonValues.truthy(indexName) && destinations != null && destinations.variable()) {
+            final List<String> uncovered = uncovered(patterns, destinations);
+            if (!uncovered.isEmpty()) {
+                blocking.add("index_patterns " + ToolText.list(patterns) + " do not match "
+                             + String.join(", ", uncovered) + ", which the pipeline's index name '" + indexName
+                             + "' writes to, so this template would not apply there");
+                changes.add(change(null, "template does not cover every index '" + indexName + "' writes to",
+                        "change index_patterns to include '" + destinations.pattern() + "', which covers each"));
+            }
         } else if (JsonValues.truthy(indexName) && patterns.stream().noneMatch(p -> Globs.matches(indexName, p))) {
             blocking.add("index_patterns " + ToolText.list(patterns) + " do not match the pipeline's index '"
                          + indexName + "', so this template would not apply to it");
@@ -358,6 +385,25 @@ public final class TemplateCheck {
                     : prefix;
             out.put(name, ToolText.lower(ToolText.str(value)));
         }
+    }
+
+    /// The indices an index name with variables writes to that no index pattern matches: each concrete name the plan
+    /// tells, and, where a variable's value is read from the event, the name's pattern (each variable `*`), which only
+    /// a pattern as wide covers.
+    ///
+    /// @param patterns     A template's index_patterns.
+    /// @param destinations The concrete indices the index name stands for.
+    /// @return Those not matched, each quoted.
+    static List<String> uncovered(final List<String> patterns, final IndexDestinations.Known destinations) {
+        final List<String> out = new ArrayList<>();
+        destinations.names().stream()
+                .filter(name -> patterns.stream().noneMatch(pattern -> Globs.matches(name, pattern)))
+                .forEach(name -> out.add("'" + name + "'"));
+        if (!destinations.complete()
+            && patterns.stream().noneMatch(pattern -> Globs.matches(destinations.pattern(), pattern))) {
+            out.add("'" + destinations.pattern() + "' (a variable's value is read from the event)");
+        }
+        return out;
     }
 
     /// Patterns ending in a digit then a wildcard, which also cover longer numbers: `acme-events-v1*` covers

@@ -11652,7 +11652,12 @@ agent doesn't ask with an `ask_user` of its own; a different cluster picked is t
 in the form is the next free version (`IndexVersions`): the name's trailing `-vN` set to one past the highest in
 use among the cluster's indices, data streams, aliases and index templates (their names and patterns, read with
 `ElasticIndexPresence.templates`) and Stroom's Elastic Index docs outside the build, `v1` where none is; only the
-trailing `-vN` varies, so a name built from values (`{_suffix}`) works. A name without one, for a plan of the `ecs`
+trailing `-vN` varies, so a name built from values (`{_suffix}`) works. For an index name with variables the doc
+names its pattern, each variable as `*` (`windows-events{_suffix}-v1` gives `windows-events*-v1`,
+`CreateIndexDocTool.docIndexName`), so one doc searches every index the variables give; the form and reply name the
+pipeline's index name (the reply's `searched as` the pattern), `index_name` may be given either way, and a pattern
+typed in the form is refused (Stroom can't write to one). `copy_pipeline` copies such a doc for the next version's
+pattern. A name without one, for a plan of the `ecs`
 or `stroom-flat` convention, gives way to the convention's (`ConventionalIndexNames`: `stroom-ecs-<source>-v<n>`,
 `stroom-<source>-v<n>`, its source words the name's without its version), at its next free version, the form's and
 reply's `index naming` saying why; with no convention it is left as it is. The
@@ -11892,7 +11897,12 @@ under dynamic false, runtime or strict, doesn't. A field they don't map under dy
 (`mapped_dynamically`) for verify_index to check once the sample is indexed (Elasticsearch can't resolve dynamic
 mappings before indexing); with a component template not read (FORBIDDEN, NOT_FOUND) it is `not_checked`, not
 refused. A template mapping none of the agreed fields explicitly isn't taken as theirs (a catch-all), so is treated
-as not committed. Fitting, the reply has `committed_template` and `template_fit`, its name is kept with the agreed
+as not committed. For an index name with variables, the templates are read for each index the plan's variables name
+before indexing (`IndexDestinations`: the literal values of their cases and `value`, and `otherwise` where reachable;
+at most 50 names), with the pipeline's cluster connection: one template applying to all is that template; several
+(one per retention, say) are each checked as above, each line naming its template and indices
+(`TemplateReviews.fitEach`); an index with none is named as not covered, and `refuseWithoutTemplate` refuses on it.
+A variable whose value is read from the event can't be listed before indexing, so its pattern is read instead. Fitting, the reply has `committed_template` and `template_fit`, its name is kept with the agreed
 template (`committed_as`), and the hint goes on to `create_processor_filter`, whose approval names it and offers
 no request to commit the agreed one (it would clash with theirs). Not fitting, what doesn't (`TemplateReviews.misfitBlock`)
 is shown above the same request and question, asked again with the count in it; still not fitting, `template_fit`
@@ -11967,6 +11977,9 @@ Checks a user's Elasticsearch index template (or an existing index's mapping), w
 as Elasticsearch composes them, against the documents the candidate indexing pipeline writes
 (`TemplateCheck.compare`): does it apply to the pipeline's index, and can it take every field written (types, date
 formats, IPs, the `dynamic` setting, value/object clashes, `@timestamp` for data streams, fields renamed or dropped).
+For an index name with variables, `index_patterns` must match each index the variables name before indexing
+(`IndexDestinations`, as propose_index_template checks too; `TemplateCheck.uncovered`), and the name's pattern (each
+variable as `*`) where a variable's value is read from the event; listing each index is as good as the pattern.
 The keys written under a `flattened` field are its own, not fields the template lacks; a note says Stroom's own search
 can't search or show it. The names written below an object the template maps `dynamic: true` (a plan's nested Data
 with varying names) are mapped as they arrive, said in one note an object; with names below one, a note says
@@ -12099,7 +12112,15 @@ check again in a minute or two. On Elasticsearch, each field the agreed template
 the index (its Elastic Index doc's fields, read from the index's mapping) as the plan types it or as a type of its
 family (`VerifyIndexTool.mistypedCheck`, the families as `TemplateFit`): one of another family fails the run,
 naming the template change, then drop and reindex; said as a passing check where the user's own template was
-committed in the agreed one's place (`committed_as`). On Elasticsearch, `dropped_fields` (`DroppedFields`, read through the core
+committed in the agreed one's place (`committed_as`). For an index name with variables (the kept plan's), each index
+the Elastic Index doc's pattern matches is read from the cluster with the doc's cluster connection
+(`ElasticIndexPresence.indices`: a data stream by its own name, its mapping from its newest backing index; at most
+100): `documents_by_index` names each index holding the streams' documents with its count, and a check compares each
+with the documents the Events give it, each event's index evaluated as the indexing XSLT evaluates it
+(`EventsExpectations.Sample.expectedPerIndex`), a document in another index or another number failing. It is unproven
+(not failing) where a stream is longer than was read, an index couldn't be counted, or the pattern matches more than
+100. Each index's mapping is checked against the agreed template as above, each line naming its index. Indices that
+can't be read fall back to the checks of the doc as a whole. On Elasticsearch, `dropped_fields` (`DroppedFields`, read through the core
 `ElasticIgnoredFields`, as the user) lists the fields Elasticsearch left unindexed in the streams' documents (their
 `_ignored`): each with how many documents dropped it, why (a type clash, a keyword past `ignore_above`, or a name past
 the field limit, from the field's mapping, a keyword or wildcard field without its own `ignore_above` taking the

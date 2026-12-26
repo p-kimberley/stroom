@@ -632,6 +632,30 @@ class TestCopyPipelineTool {
     }
 
     @Test
+    void aNewVersionOfAPipelineWhoseIndexNameHoldsVariablesGetsAnElasticIndexDocForItsPattern() {
+        // The pipeline writes to the index its variable gives; the doc names the pattern covering them all.
+        elasticSource("acme-events{_suffix}-v1");
+        pipelines.world.docs.put("es1", ((ElasticIndexDoc) pipelines.world.docs.get("es1")).copy()
+                .indexName("acme-events*-v1").build());
+
+        final Map<String, Object> made = PipelineWorld.json(call("{\"build\": \"" + BUILD + "\", \"source_uuid\": "
+                                                                 + "\"p1\", \"new_name\": \"" + ELASTIC_PIPELINE
+                                                                 + "\"}", BuildToolCalls.user(Map.of("value", true))
+                .context()));
+
+        assertThat(made).containsEntry("index_name", "acme-events{_suffix}-v2");
+        assertThat(PipelineDocs.addedProperties(pipelines.pipelineNamed("Acme-Events-V1.1-Indexing")))
+                .contains(new PipelineProperty("elasticIndexingFilter", "indexName",
+                        new PipelinePropertyValue("acme-events{_suffix}-v2")));
+        // The doc copied for the next version's pattern, beside the old one.
+        final ElasticIndexDoc indexDoc = (ElasticIndexDoc) docNamed("Acme-Events-V1.1");
+        assertThat(indexDoc.getIndexName()).isEqualTo("acme-events*-v2");
+        assertThat(indexDoc.getClusterRef()).isEqualTo(CLUSTER);
+        assertThat(pipelines.world.records().entry(BUILD, indexDoc.getUuid())).containsEntry("version_of", "es1");
+        assertThat(((ElasticIndexDoc) pipelines.world.docs.get("es1")).getIndexName()).isEqualTo("acme-events*-v1");
+    }
+
+    @Test
     void aNewVersionsElasticIndexDocKeepsTheSitesVectorSearchSettings() {
         elasticSource("acme-events-v1");
         // A dense vector field the site set up by hand: its embedding model, kNN count and rerank settings.

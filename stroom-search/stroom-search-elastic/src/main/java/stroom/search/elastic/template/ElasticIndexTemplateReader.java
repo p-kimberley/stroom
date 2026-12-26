@@ -16,6 +16,7 @@
 
 package stroom.search.elastic.template;
 
+import stroom.ai.api.ElasticIndexPresence;
 import stroom.ai.api.ElasticIndexPresence.Presence;
 import stroom.ai.api.ElasticIndexPresence.Templates;
 import stroom.ai.api.ElasticIndexResolver.Resolved;
@@ -48,6 +49,7 @@ import org.apache.hc.core5.http.io.entity.EntityUtils;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Objects;
 
 /// Reads an Elastic Index doc's templates from its cluster, with the doc's cluster connection as a search uses
@@ -168,6 +170,36 @@ public class ElasticIndexTemplateReader {
                 try {
                     return elasticIndexTemplateServiceProvider.get()
                             .presence(indexName, endpoint -> get(restClient, endpoint));
+                } catch (final IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+        } catch (final UncheckedIOException e) {
+            LOGGER.debug(() -> LogUtil.message("Unable to reach Elasticsearch cluster '{}': {}",
+                    cluster.getName(), e.getCause().getMessage()), e);
+            throw new ReadFailure(Failure.CLUSTER_UNREACHABLE, e.getCause().getMessage());
+        }
+    }
+
+    /// Lists the concrete indices an index name or pattern stands for on a cluster, each with the documents of the
+    /// streams it holds and its mapping, with the cluster doc's connection, as the caller.
+    ///
+    /// @param clusterRef The Elastic Cluster doc, of type [ElasticClusterDoc#TYPE].
+    /// @param indexName  The index name or pattern.
+    /// @param streamIds  The streams whose documents are counted; empty for every document.
+    /// @return The indices, or why they aren't known.
+    /// @throws stroom.util.shared.PermissionException if the caller may not read the cluster doc.
+    /// @throws ReadFailure                            if the cluster doc doesn't exist or can't be reached.
+    public ElasticIndexPresence.Indices indices(final DocRef clusterRef,
+                                                final String indexName,
+                                                final List<Long> streamIds) {
+        final ElasticClusterDoc cluster = readClusterDocAsCaller(clusterRef);
+        try {
+            return elasticClientCacheProvider.get().contextResult(cluster.getConnection(), client -> {
+                final Rest5Client restClient = getRestClient(client);
+                try {
+                    return elasticIndexTemplateServiceProvider.get()
+                            .indices(indexName.strip(), streamIds, endpoint -> get(restClient, endpoint));
                 } catch (final IOException e) {
                     throw new UncheckedIOException(e);
                 }

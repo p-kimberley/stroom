@@ -17,6 +17,7 @@
 package stroom.search.elastic.template;
 
 import stroom.ai.api.ElasticIndexPresence;
+import stroom.ai.api.ElasticIndexPresence.Indices;
 import stroom.ai.api.ElasticIndexPresence.Templates;
 import stroom.docref.DocRef;
 import stroom.search.elastic.shared.ElasticClusterDoc;
@@ -28,6 +29,8 @@ import stroom.util.shared.NullSafe;
 import stroom.util.shared.PermissionException;
 
 import jakarta.inject.Inject;
+
+import java.util.List;
 
 /// Stroom AI's way to find whether an index name already stands for something on a cluster
 /// ([ElasticIndexPresence]), with the cluster doc's connection, READ checked on the cluster doc. Nothing it meets
@@ -69,6 +72,29 @@ public class AiElasticIndexPresence implements ElasticIndexPresence {
             LOGGER.debug(() -> LogUtil.message("Unable to look '{}' up on Elastic Cluster {}: {}",
                     indexName, cluster.getUuid(), e.getMessage()), e);
             return Presence.unknown(NullSafe.nonBlankStringElse(e.getMessage(), e.getClass().getSimpleName()));
+        }
+    }
+
+    @Override
+    public Indices indices(final DocRef cluster, final String indexName, final List<Long> streamIds) {
+        if (cluster == null || NullSafe.isBlankString(cluster.getUuid())) {
+            return Indices.unknown("No Elastic Cluster doc is given");
+        }
+        if (NullSafe.isBlankString(indexName)) {
+            return Indices.unknown("No index name is given");
+        }
+        final DocRef clusterRef = new DocRef(ElasticClusterDoc.TYPE, cluster.getUuid(), cluster.getName());
+        try {
+            return reader.indices(clusterRef, indexName, NullSafe.list(streamIds));
+        } catch (final PermissionException e) {
+            return Indices.unknown("The Elastic Cluster doc '" + NullSafe.nonBlankStringElse(cluster.getName(),
+                    cluster.getUuid()) + "' can't be read by this user");
+        } catch (final ReadFailure e) {
+            return Indices.unknown(e.getMessage());
+        } catch (final RuntimeException e) {
+            LOGGER.debug(() -> LogUtil.message("Unable to list the indices '{}' stands for on Elastic Cluster {}: {}",
+                    indexName, cluster.getUuid(), e.getMessage()), e);
+            return Indices.unknown(NullSafe.nonBlankStringElse(e.getMessage(), e.getClass().getSimpleName()));
         }
     }
 

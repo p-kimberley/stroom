@@ -45,6 +45,20 @@ public interface ElasticIndexPresence {
         return Templates.unknown("Index templates can't be listed here");
     }
 
+    /// Lists the concrete indices an index name or pattern stands for on a cluster (a data stream by its backing
+    /// indices), as the user, each with how many documents of the given streams it holds and its mapping: an indexing
+    /// pipeline whose index name holds variables writes each document to the index its values give, so what was
+    /// indexed is checked index by index. Never fails for Elasticsearch's sake: what can't be read is said in
+    /// [Indices#message()], or a single index's [ConcreteIndex#message()].
+    ///
+    /// @param cluster   The Elastic Cluster document.
+    /// @param indexName The index name or pattern, e.g. `windows-events*-v1`.
+    /// @param streamIds The streams whose documents are counted (their `StreamId`); empty to count every document.
+    /// @return The indices, or why they aren't known.
+    default Indices indices(final DocRef cluster, final String indexName, final List<Long> streamIds) {
+        return Indices.unknown("The indices can't be listed here");
+    }
+
 
     // --------------------------------------------------------------------------------
 
@@ -95,6 +109,58 @@ public interface ElasticIndexPresence {
                     ? List.of()
                     : List.copyOf(indexPatterns);
         }
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// The concrete indices an index name or pattern stands for on a cluster.
+    ///
+    /// @param known   True when they were read.
+    /// @param indices The indices, sorted by name; empty when not known or none.
+    /// @param more    True when the name stands for more indices than were read.
+    /// @param message Why they aren't known; else null.
+    record Indices(boolean known, List<ConcreteIndex> indices, boolean more, String message) {
+
+        /// @param known   True when they were read.
+        /// @param indices The indices; null is taken as none.
+        /// @param more    True when there are more.
+        /// @param message Why they aren't known, or null.
+        public Indices {
+            indices = indices == null
+                    ? List.of()
+                    : List.copyOf(indices);
+        }
+
+        /// @param indices The indices read.
+        /// @param more    True when there are more than were read.
+        /// @return Them, known.
+        public static Indices of(final List<ConcreteIndex> indices, final boolean more) {
+            return new Indices(true, indices, more, null);
+        }
+
+        /// @param message Why they aren't known.
+        /// @return Not known, with why.
+        public static Indices unknown(final String message) {
+            return new Indices(false, List.of(), false, message);
+        }
+    }
+
+
+    // --------------------------------------------------------------------------------
+
+
+    /// A concrete index.
+    ///
+    /// @param name      The index's name.
+    /// @param documents How many documents of the streams asked for it holds (every document where none were asked
+    ///                  for), or null when they couldn't be counted.
+    /// @param mappings  Its mapping (the `mappings` object Elasticsearch gives, as JSON), or null when it couldn't
+    ///                  be read.
+    /// @param message   Why the count or the mapping isn't known; else null.
+    record ConcreteIndex(String name, Long documents, String mappings, String message) {
+
     }
 
 

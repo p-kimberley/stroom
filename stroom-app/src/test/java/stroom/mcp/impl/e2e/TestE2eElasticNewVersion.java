@@ -250,11 +250,18 @@ class TestE2eElasticNewVersion extends AbstractE2eTest {
         assertThat((List<Object>) map(productionTemplate, "template").get("index_patterns"))
                 .containsExactly(base + "*-v1");
         apply((String) productionTemplate.get("dev_tools"));
+        // The Elastic Index doc searches every index the variable names: its pattern, the variable as '*'.
+        final String indexDoc = uuidOf(agreed("create_index_doc", args("build", source.build(), "backend",
+                "elasticsearch", "name", names + "-V1.0", "time_field", "@timestamp", "index_name", production,
+                "cluster_uuid", cluster.getUuid())));
+        assertThat(readIndexDoc(indexDoc).getIndexName()).isEqualTo(base + "*-v1");
         processInto(indexing, events, source.pipelineUuid());
         // Two Security events and one Sysmon one, each in its own index; the variable named the index unindexed.
         assertTypeIdsSplit(base + "-security-v1", base + "-sysmon-v1");
+        verifiedEachIndex(source.build(), indexDoc, indexing, events, Map.of(base + "-security-v1", 2L,
+                base + "-sysmon-v1", 1L));
         promote(source.build(), Map.of("Feed", DEST_VARIABLES, "Pipeline", DEST_VARIABLES, "XSLT", DEST_VARIABLES,
-                "TextConverter", DEST_VARIABLES, "Documentation", DEST_VARIABLES));
+                "TextConverter", DEST_VARIABLES, "Documentation", DEST_VARIABLES, "ElasticIndex", DEST_VARIABLES));
 
         // A new version: its plan and XSLT carry the expressions and the variable, its index name the next version.
         final String later = "esvar-next-" + STAMP;
@@ -271,6 +278,10 @@ class TestE2eElasticNewVersion extends AbstractE2eTest {
         final String copiedCode = readXslt(copiedXslt).getData();
         assertThat(copiedCode).contains("<string key=\"_suffix\">", "replace(., '^(\\d+)@.*$', '$1')");
         final String copy = uuidOf(copied);
+        // The Elastic Index doc copied for the next version's pattern.
+        final String copyIndexDoc = (String) list(copied, "index_docs").getFirst().get("uuid");
+        assertThat(readIndexDoc(copyIndexDoc).getIndexName()).isEqualTo(base + "*-v2");
+        assertThat(readIndexDoc(indexDoc).getIndexName()).isEqualTo(base + "*-v1");
         assertThat(stepSample(copy, events)).containsEntry("verdict", "clean");
         final Map<String, Object> candidatePlan = new LinkedHashMap<>(plan);
         candidatePlan.put("index_name", base + "{_suffix}-v2");
@@ -278,6 +289,8 @@ class TestE2eElasticNewVersion extends AbstractE2eTest {
                 "events_stream_ids", events, "without_example", true)).get("dev_tools"));
         processInto(copy, events, source.pipelineUuid());
         assertTypeIdsSplit(base + "-security-v2", base + "-sysmon-v2");
+        verifiedEachIndex(later, copyIndexDoc, copy, events, Map.of(base + "-security-v2", 2L,
+                base + "-sysmon-v2", 1L));
         // The first version's indices as they were.
         node.refresh(base + "-security-v1");
         assertThat(node.count(base + "-security-v1", null)).isEqualTo(2);
@@ -422,6 +435,27 @@ class TestE2eElasticNewVersion extends AbstractE2eTest {
         dump("verify_index " + build, verified);
         assertThat(list(verified, "checks")).as("every check passes").allSatisfy(check ->
                 assertThat(check).containsEntry("pass", true));
+    }
+
+    // verify_index of the Elastic Index doc of an index name with variables: every check passes, each index the
+    // variables give holding the documents expected of it.
+    private void verifiedEachIndex(final String build,
+                                   final String indexDoc,
+                                   final String pipeline,
+                                   final List<Long> events,
+                                   final Map<String, Long> eachIndex) {
+        final Map<String, Object> verified = agreed("verify_index", args("build", build, "index_uuid", indexDoc,
+                "backend", "elasticsearch", "stream_ids", events, "expected_documents", EVENTS,
+                "fields", List.of("StreamId", "EventId", "@timestamp", "user.name"), "pipeline_uuid", pipeline));
+        dump("verify_index each index " + build, verified);
+        assertThat(list(verified, "checks")).as("every check passes").allSatisfy(check ->
+                assertThat(check).containsEntry("pass", true));
+        assertThat(list(verified, "checks")).as("each index counted").anySatisfy(check ->
+                assertThat(String.valueOf(check.get("check"))).startsWith("documents of each index"));
+        final Map<String, Long> counted = new LinkedHashMap<>();
+        map(verified, "documents_by_index").forEach((index, count) -> counted.put(index,
+                ((Number) count).longValue()));
+        assertThat(counted).isEqualTo(eachIndex);
     }
 
     // promote_build: one call, the layout shown right above the approval form, promoted once the user agrees in it.

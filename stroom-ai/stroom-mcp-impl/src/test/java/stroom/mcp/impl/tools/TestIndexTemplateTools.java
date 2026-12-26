@@ -1372,6 +1372,41 @@ class TestIndexTemplateTools {
     }
 
     @Test
+    void testATemplateForEachIndexAnIndexNameWithVariablesWritesToIsEachCheckedAgainstTheAgreedOne() {
+        // The cluster admin commits one template per retention in the agreed one's place, each composed of the
+        // shared component holding the plan's mappings.
+        final Map<String, Object> given = args("plan", fittingPlan().toJson(), "example_template", EXAMPLE,
+                "component_templates", COMPONENTS);
+        final Map<String, Object> shown = propose(given);
+        propose(with(given, "reviewed", shown.get("review_id")), BuildToolCalls.user(Map.of("value", true))
+                .committing(TemplateReviews.COMMITTED).checkingAgain(TemplateReviews.NOT_YET));
+        assertThat(KeptMapping.readAgreedTemplate(description())).isPresent();
+        final String devTools = String.valueOf(shown.get("dev_tools"));
+        final Map<String, ClusterTemplates.OnCluster> each = new LinkedHashMap<>();
+        each.put("ecs-acme-rs-v2", theirOwn(devTools, "acme-short", "keyword"));
+        each.put("ecs-acme-std-v2", theirOwn(devTools, "acme-long", "keyword"));
+
+        final ClusterTemplates.OnCluster fitting = ClusterTemplates.OnCluster.combined(each);
+        assertThat(fitting.several()).isTrue();
+        final TemplateFit.Fit fit = reviews.fitEach(fitting, "ecs-acme-v2", P1.getUuid()).orElseThrow();
+        assertThat(fit.refused()).isEmpty();
+
+        // user.name mapped as text by the long retention's template alone: refused, naming it and its index.
+        each.put("ecs-acme-std-v2", theirOwn(devTools, "acme-long", "text"));
+        final TemplateFit.Fit misfit = reviews.fitEach(ClusterTemplates.OnCluster.combined(each), "ecs-acme-v2",
+                P1.getUuid()).orElseThrow();
+        assertThat(misfit.refused()).singleElement().asString()
+                .startsWith("'acme-long' ('ecs-acme-std-v2'): ")
+                .contains("user.name");
+
+        // The agreed template applying to every index leaves nothing to check.
+        each.replaceAll((index, read) -> new ClusterTemplates.OnCluster(ClusterTemplates.State.APPLIES,
+                "ecs-acme-v2", List.of(), null, null, read.body(), read.components()));
+        assertThat(reviews.fitEach(ClusterTemplates.OnCluster.combined(each), "ecs-acme-v2", P1.getUuid()))
+                .isEmpty();
+    }
+
+    @Test
     void testNotYetToCheckingAgainEndsTheCallToWaitForTheUser() {
         final FieldPlan plan = fittingPlan();
         final Map<String, Object> given = args("plan", plan.toJson(), "example_template", EXAMPLE,
@@ -1550,10 +1585,25 @@ class TestIndexTemplateTools {
     // The user's own templates on the cluster: 'acme-hot' (a pattern covering the index, a higher priority)
     // composed of the agreed template's components and 'acme-fields', which holds the agreed template's mappings,
     // user.name typed as given.
-    @SuppressWarnings("unchecked")
     private void theirOwnCommitted(final String agreedDevTools,
                                    final String userNameType,
                                    final boolean throughIndexDoc) {
+        final ClusterTemplates.OnCluster theirs = theirOwn(agreedDevTools, "acme-hot", userNameType);
+        if (throughIndexDoc) {
+            world.elasticIndexDoc("ecs-acme-v2", "acme-hot", theirs.body());
+            world.clusterComponentsRead.put("ix-ecs-acme-v2", theirs.components());
+        } else {
+            world.clusterTemplateFor("ecs-acme-v2", "acme-hot", theirs.body());
+            world.clusterComponentsRead.put("ecs-acme-v2", theirs.components());
+        }
+    }
+
+    // A template of the user's own applying, as read from the cluster: composed of the agreed template's components
+    // and 'acme-fields', which holds the agreed template's mappings, user.name typed as given.
+    @SuppressWarnings("unchecked")
+    private static ClusterTemplates.OnCluster theirOwn(final String agreedDevTools,
+                                                       final String templateName,
+                                                       final String userNameType) {
         final IndexTemplates.NamedTemplate agreed = IndexTemplates.parseTemplate(agreedDevTools);
         final Map<String, Object> mappings = (Map<String, Object>) ToolJson.loads(ToolJson.dumps(JsonValues.mapAt(
                 JsonValues.mapAt(agreed.body(), "template"), "mappings")));
@@ -1572,13 +1622,8 @@ class TestIndexTemplateTools {
         theirs.put("priority", 500);
         theirs.put("composed_of", composedOf);
         theirs.put("template", Map.of("settings", Map.of("index", Map.of("lifecycle", Map.of("name", "hot-30d")))));
-        if (throughIndexDoc) {
-            world.elasticIndexDoc("ecs-acme-v2", "acme-hot", ToolJson.dumps(theirs));
-            world.clusterComponentsRead.put("ix-ecs-acme-v2", components);
-        } else {
-            world.clusterTemplateFor("ecs-acme-v2", "acme-hot", ToolJson.dumps(theirs));
-            world.clusterComponentsRead.put("ecs-acme-v2", components);
-        }
+        return new ClusterTemplates.OnCluster(ClusterTemplates.State.APPLIES, templateName, List.of(), null, null,
+                ToolJson.dumps(theirs), components);
     }
 
     // The questions whether the agreed template is committed, in order.

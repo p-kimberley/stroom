@@ -996,6 +996,44 @@ class TestTemplateCheck {
                 .contains("\"nested_data_after.details\"");
     }
 
+    @Test
+    void testIndexNameWithVariablesIsCoveredIndexByIndex() {
+        // A template for each retention, both covering what the variable gives: the name with the variable as it is
+        // matches neither pattern, but every index it writes to is covered.
+        final IndexVariable suffix = new IndexVariable("_suffix", List.of(new IndexVariable.Case(
+                "EventDetail/TypeId = '4104'", "'-rs'")), null, "-std");
+        final IndexDestinations.Known known = IndexDestinations.of("w{_suffix}-v1", List.of(suffix));
+        final Map<String, Object> both = IndexingFixtures.json("{\"index_patterns\": [\"w-rs-v1\", \"w-std-v1\"], "
+                                                               + "\"template\": {\"mappings\": {\"dynamic\": false}}}");
+        final Map<String, Object> one = IndexingFixtures.json("{\"index_patterns\": [\"w-rs-v1\"], "
+                                                              + "\"template\": {\"mappings\": {\"dynamic\": false}}}");
+
+        assertThat(strings(TemplateCheck.compare(both, List.of(), "w{_suffix}-v1", known, ECS), "blocking"))
+                .isEmpty();
+        assertThat(strings(TemplateCheck.compare(one, List.of(), "w{_suffix}-v1", known, ECS), "blocking"))
+                .containsExactly("index_patterns ['w-rs-v1'] do not match 'w-std-v1', which the pipeline's index name "
+                                 + "'w{_suffix}-v1' writes to, so this template would not apply there");
+        assertThat(TemplateCheck.compare(one, List.of(), "w{_suffix}-v1", known, ECS).get("pipeline_changes"))
+                .isEqualTo(List.of(change(null, "template does not cover every index 'w{_suffix}-v1' writes to",
+                        "change index_patterns to include 'w*-v1', which covers each")));
+    }
+
+    @Test
+    void testIndexNameWithAVariableReadFromTheEventNeedsItsPattern() {
+        final IndexVariable environment = new IndexVariable("_env", List.of(), "EventSource/System/Environment",
+                "none");
+        final IndexDestinations.Known known = IndexDestinations.of("w-{_env}", List.of(environment));
+        final Map<String, Object> exact = IndexingFixtures.json("{\"index_patterns\": [\"w-none\"], "
+                                                                + "\"template\": {\"mappings\": {}}}");
+        final Map<String, Object> wide = IndexingFixtures.json("{\"index_patterns\": [\"w-*\"], "
+                                                               + "\"template\": {\"mappings\": {}}}");
+
+        assertThat(TemplateCheck.uncovered(List.of("w-none"), known))
+                .containsExactly("'w-*' (a variable's value is read from the event)");
+        assertThat(strings(TemplateCheck.compare(exact, List.of(), "w-{_env}", known, ECS), "blocking")).hasSize(1);
+        assertThat(strings(TemplateCheck.compare(wide, List.of(), "w-{_env}", known, ECS), "blocking")).isEmpty();
+    }
+
     private static Map<String, Object> compare(final Map<String, Object> body, final List<Map<String, Object>> docs) {
         return TemplateCheck.compare(body, docs, "ecs-acme-v2", ECS);
     }

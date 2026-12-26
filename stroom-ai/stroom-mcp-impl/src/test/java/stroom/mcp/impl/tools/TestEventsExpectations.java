@@ -19,6 +19,7 @@ package stroom.mcp.impl.tools;
 import stroom.ai.impl.tools.indexing.EcsSchema;
 import stroom.ai.impl.tools.indexing.FieldPlan;
 import stroom.ai.impl.tools.indexing.FieldPlans;
+import stroom.ai.impl.tools.indexing.IndexVariable;
 import stroom.ai.impl.tools.indexing.PlannedField;
 import stroom.ai.impl.tools.streams.StreamReader;
 import stroom.ai.impl.tools.streams.StreamReader.Fetched;
@@ -278,6 +279,39 @@ class TestEventsExpectations {
         assertThat(expected.said()).startsWith("not counted from the Events: stream 7 (longer than the events read, "
                                                + "and drop_when can't be applied to the rest unread)")
                 .contains("doesn't count towards passing");
+    }
+
+    @Test
+    void eachIndexTheVariablesGiveIsCountedFromStreamsReadWhole() {
+        // The index name's variable evaluated for each event as the indexing XSLT evaluates it.
+        stream(6L, 3L, List.of(typed("4104", "Send"), typed("4688", "Send"), typed("4104", null)));
+        stream(7L, 1L, List.of(typed("4688", "Send")));
+        final FieldPlan plan = plan().withIndexName("acme{_suffix}-v1").withIndexVariables(List.of(
+                new IndexVariable("_suffix", List.of(new IndexVariable.Case("EventDetail/TypeId = '4104'",
+                        "'-rs'")), null, "-std")));
+
+        final EventsExpectations.ExpectedPerIndex expected = expectations.read(plan, List.of(6L, 7L))
+                .expectedPerIndex(List.of(6L, 7L));
+
+        assertThat(expected.counts()).isEqualTo(Map.of("acme-rs-v1", 2L, "acme-std-v1", 2L));
+        assertThat(expected.said()).startsWith("counted from the Events");
+    }
+
+    @Test
+    void eachIndexsDocumentsAreUnknownForAStreamLongerThanRead() {
+        // The variables of the events never read aren't known: unproven, not a failure.
+        stream(6L, 3L, List.of(typed("4104", "Send"), typed("4688", "Send"), typed("4104", null)));
+        stream(7L, 5_000L, List.of(typed("4688", "Send")));
+        final FieldPlan plan = plan().withIndexName("acme{_suffix}-v1").withIndexVariables(List.of(
+                new IndexVariable("_suffix", List.of(), "'x'", "-std")));
+
+        final EventsExpectations.ExpectedPerIndex expected = expectations.read(plan, List.of(6L, 7L))
+                .expectedPerIndex(List.of(6L, 7L));
+
+        assertThat(expected.counts()).isNull();
+        assertThat(expected.said()).startsWith("not counted from the Events: stream 7 (longer than the events read, "
+                                               + "and the index name's variables can't be evaluated over the rest "
+                                               + "unread)");
     }
 
     @Test

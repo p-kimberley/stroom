@@ -68,6 +68,12 @@ class TestE2eElasticNewVersion extends AbstractE2eTest {
     private static final String STAMP = Long.toString(System.currentTimeMillis(), 36);
     private static final String DEST = "System/E2E Promoted/EsVersions";
     private static final int EVENTS = 3;
+    private static final String DEST_VARIABLES = "System/E2E Promoted/EsVariables";
+    // A compound TypeId: the event code (4624 for a logon, 4625 for a failed one, 1 for Sysmon's host), the log and
+    // the version.
+    private static final String TYPE_ID = "<TypeId><xsl:value-of select=\"if (data[@name='host']/@value = 'ws03') "
+                                          + "then '1@Sysmon@2' else concat(if (data[@name='result']/@value = 'ok') "
+                                          + "then '4624' else '4625', '@Microsoft-Windows/Security@2')\" /></TypeId>";
 
     @Inject
     private ProcessorFilterService processorFilterService;
@@ -203,6 +209,80 @@ class TestE2eElasticNewVersion extends AbstractE2eTest {
         newEventsVersion(source, indexing, copy, production, mapping);
     }
 
+    @Test
+    void valueExpressionsAndAnIndexNameVariableAreIndexedAndCarriedToTheNewVersion() {
+        final Onboarded source = onboard(new Case("esvar-" + STAMP, "Event Data (Text)", CSV_SAMPLE, CSV_SPLITTER,
+                CSV_XSLT.replace("<TypeId>Logon</TypeId>", TYPE_ID)));
+        final String base = "e2e-esvar-" + STAMP;
+        indices.add(base);
+        final String names = source.feed();
+        final DocRef cluster = liveElasticCluster(node, FIXTURE_CLUSTER);
+        final String template = elasticEventsTemplate(FIXTURE_TEMPLATE, "Fixture for TestE2eElasticNewVersion");
+        final List<Long> events = List.of(source.events());
+
+        // The TypeId split three ways by value expressions, and the index named per event by a variable.
+        final String production = base + "{_suffix}-v1";
+        final Map<String, Object> plan = obj("backend", "elasticsearch", "index_name", production,
+                "time_field", "@timestamp", "fields", List.of(
+                        obj("name", "StreamId", "type", "id", "source", "@StreamId"),
+                        obj("name", "EventId", "type", "id", "source", "@EventId"),
+                        obj("name", "@timestamp", "type", "date", "source", "EventTime/TimeCreated"),
+                        obj("name", "user.name", "type", "keyword", "source", "EventSource/User/Id"),
+                        obj("name", "event.code", "type", "long", "source", "EventDetail/TypeId", "value",
+                                "if (matches(., '^\\d+@')) then replace(., '^(\\d+)@.*$', '$1') else ()"),
+                        obj("name", "event.provider", "type", "keyword", "source", "EventDetail/TypeId", "value",
+                                "if (matches(., '^\\d+@[^@]+@')) then replace(., '^\\d+@([^@]+)@.*$', '$1') "
+                                + "else ()"),
+                        obj("name", "event.version", "type", "keyword", "source", "EventDetail/TypeId", "value",
+                                "if (matches(., '@\\d+$')) then replace(., '^.*@(\\d+)$', '$1') else ()")),
+                "index_variables", List.of(obj("name", "_suffix", "cases", List.of(obj("when",
+                        "contains(EventDetail/TypeId, '@Sysmon@')", "value", "'-sysmon'")), "otherwise", "-security")));
+        final String xslt = uuidOf(client.json("save_xslt", args("build", source.build(), "name",
+                names + "-V1.0-Indexing-XSLT", "index_plan", plan)));
+        final String indexing = uuidOf(agreed("create_indexing_pipeline", args("build", source.build(),
+                "name", names + "-V1.0-Indexing", "template_uuid", template, "xslt_uuid", xslt, "index_name",
+                production, "cluster_uuid", cluster.getUuid())));
+        final String written = readXslt(xslt).getData();
+        assertThat(written).contains("<string key=\"_suffix\">", "xsl:function");
+        assertThat(stepSample(indexing, events)).containsEntry("verdict", "clean");
+        final Map<String, Object> productionTemplate = agreed("propose_index_template", args("pipeline_uuid",
+                indexing, "plan", plan, "events_stream_ids", events, "without_example", true));
+        assertThat((List<Object>) map(productionTemplate, "template").get("index_patterns"))
+                .containsExactly(base + "*-v1");
+        apply((String) productionTemplate.get("dev_tools"));
+        processInto(indexing, events, source.pipelineUuid());
+        // Two Security events and one Sysmon one, each in its own index; the variable named the index unindexed.
+        assertTypeIdsSplit(base + "-security-v1", base + "-sysmon-v1");
+        promote(source.build(), Map.of("Feed", DEST_VARIABLES, "Pipeline", DEST_VARIABLES, "XSLT", DEST_VARIABLES,
+                "TextConverter", DEST_VARIABLES, "Documentation", DEST_VARIABLES));
+
+        // A new version: its plan and XSLT carry the expressions and the variable, its index name the next version.
+        final String later = "esvar-next-" + STAMP;
+        final Map<String, Object> copied = agreed("copy_pipeline", args("build", later, "source_uuid", indexing,
+                "new_name", names + "-V1.0-Indexing"));
+        dump("copy_pipeline new version with variables", copied);
+        assertThat(copied).containsEntry("name", names + "-V1.1-Indexing")
+                .containsEntry("index_name", base + "{_suffix}-v2");
+        final String copiedXslt = list(copied, "copied_documents").stream()
+                .filter(document -> "XSLT".equals(document.get("type")))
+                .map(document -> (String) document.get("uuid"))
+                .findFirst()
+                .orElseThrow();
+        final String copiedCode = readXslt(copiedXslt).getData();
+        assertThat(copiedCode).contains("<string key=\"_suffix\">", "replace(., '^(\\d+)@.*$', '$1')");
+        final String copy = uuidOf(copied);
+        assertThat(stepSample(copy, events)).containsEntry("verdict", "clean");
+        final Map<String, Object> candidatePlan = new LinkedHashMap<>(plan);
+        candidatePlan.put("index_name", base + "{_suffix}-v2");
+        apply((String) agreed("propose_index_template", args("pipeline_uuid", copy, "plan", candidatePlan,
+                "events_stream_ids", events, "without_example", true)).get("dev_tools"));
+        processInto(copy, events, source.pipelineUuid());
+        assertTypeIdsSplit(base + "-security-v2", base + "-sysmon-v2");
+        // The first version's indices as they were.
+        node.refresh(base + "-security-v1");
+        assertThat(node.count(base + "-security-v1", null)).isEqualTo(2);
+    }
+
     // A new events version promoted while both promoted indexing versions read the old Events (their promotion
     // filters, the first enabled as the admin would have, the second left disabled): each gains a filter, disabled,
     // reading the new version's Events; the old ones are left as they were, and the next steps name both.
@@ -297,6 +377,41 @@ class TestE2eElasticNewVersion extends AbstractE2eTest {
         assertThat(done).as("indexed with no Error stream: %s", done.get("streams")).containsEntry("gate", "pass");
         node.refresh(index);
         assertThat(node.count(index, null)).as("index %s holds the sample's events", index).isEqualTo(EVENTS);
+    }
+
+    // The indexing pipeline's filter over the sample's Events from the events pipeline, run with no Error stream.
+    private void processInto(final String pipeline, final List<Long> events, final String eventsPipeline) {
+        final Map<String, Object> started = agreed("create_processor_filter", args("pipeline_uuid", pipeline,
+                "stream_ids", events, "source_pipeline_uuid", eventsPipeline));
+        processAll();
+        final Map<String, Object> done = client.json("wait_for_processing", args("pipeline_uuid", pipeline,
+                "stream_ids", events, "expect_events", false, "filter_id", started.get("filter_id"),
+                "timeout_seconds", 10));
+        assertThat(done).as("indexed with no Error stream: %s", done.get("streams")).containsEntry("gate", "pass");
+    }
+
+    // The Security events' and the Sysmon event's documents, each in its index, their TypeIds split.
+    private void assertTypeIdsSplit(final String security, final String sysmon) {
+        node.refresh(security);
+        node.refresh(sysmon);
+        assertThat(node.count(security, null)).as("index %s", security).isEqualTo(2);
+        assertThat(node.count(sysmon, null)).as("index %s", sysmon).isEqualTo(1);
+        final List<Map<String, Object>> documents = new ArrayList<>(sources(security));
+        documents.addAll(sources(sysmon));
+        assertThat(documents).extracting(document -> map(document, "event").get("code"))
+                .containsExactlyInAnyOrder(4624, 4625, 1);
+        assertThat(documents).extracting(document -> map(document, "event").get("provider"))
+                .containsExactlyInAnyOrder("Microsoft-Windows/Security", "Microsoft-Windows/Security", "Sysmon");
+        assertThat(documents).allSatisfy(document -> assertThat(document).doesNotContainKey("_suffix"))
+                .allSatisfy(document -> assertThat(map(document, "event")).containsEntry("version", "2"));
+    }
+
+    // An index's documents' sources.
+    private List<Map<String, Object>> sources(final String index) {
+        final ElasticTestNode.Response response = node.request("GET", "/" + index + "/_search?size=100", null);
+        assertThat(response.isSuccess()).as("search of %s: %s", index, response.body()).isTrue();
+        final Map<String, Object> hits = map(JsonUtil.readValue(response.body(), Map.class), "hits");
+        return list(hits, "hits").stream().map(hit -> map(hit, "_source")).toList();
     }
 
     // verify_index of the Elastic Index doc: every check passes.

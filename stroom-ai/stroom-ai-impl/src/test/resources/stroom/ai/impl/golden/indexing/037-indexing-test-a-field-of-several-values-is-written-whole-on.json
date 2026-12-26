@@ -10,7 +10,6 @@
     "type": "id",
     "source": "@StreamId",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -18,7 +17,6 @@
     "type": "date",
     "source": "EventTime/TimeCreated",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -26,7 +24,6 @@
     "type": "keyword",
     "source": "EventSource/User/Id",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -34,7 +31,6 @@
     "type": "long",
     "source": "EventDetail/Authenticate/Data[@Name='port']/@Value",
     "description": "",
-    "transform": null,
     "multiple": true
    },
    {
@@ -42,7 +38,6 @@
     "type": "keyword",
     "source": "EventDetail/Authenticate/Data[@Name='tag']/@Value",
     "description": "",
-    "transform": null,
     "multiple": true
    },
    {
@@ -50,7 +45,6 @@
     "type": "keyword",
     "source": "EventDetail/Authenticate/Data[@Name='none']/@Value",
     "description": "",
-    "transform": null,
     "multiple": true
    }
   ],

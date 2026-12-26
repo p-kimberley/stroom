@@ -231,7 +231,7 @@ public final class GroupedFields {
                         .type(p.field().type())
                         .source(p.member().relative())
                         .description(described(p.field().description(), note))
-                        .transform(p.field().transform())
+                        .expression(p.field().expression())
                         .multiple(p.member().nested())
                         .build())
                 .toList();
@@ -271,7 +271,7 @@ public final class GroupedFields {
                     .type(p.field().type())
                     .source(p.member().relative())
                     .description(described(p.field().description(), note))
-                    .transform(p.field().transform())
+                    .expression(p.field().expression())
                     .multiple(p.member().nested())
                     .build()));
             picked.forEach(p -> fields.remove(p.field()));

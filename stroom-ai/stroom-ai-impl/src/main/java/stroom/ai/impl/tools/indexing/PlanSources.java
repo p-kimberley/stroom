@@ -16,6 +16,7 @@
 
 package stroom.ai.impl.tools.indexing;
 
+import stroom.ai.impl.tools.ToolRefusal;
 import stroom.ai.impl.tools.ToolText;
 import stroom.util.shared.NullSafe;
 
@@ -172,6 +173,23 @@ public final class PlanSources {
                                                                                     + branch + ")"));
         }
         return found;
+    }
+
+    /// Refuses a plan feeding ECS's user who acted from a Send's recipients (e.g. user.name and user.domain fed from
+    /// the Send's Destination users), saying where they go instead.
+    ///
+    /// @param plan           The plan drafted.
+    /// @param populatedPaths The Events paths the sample populates.
+    /// @throws ToolRefusal if the plan does.
+    public static void refuseRecipientsAsActor(final FieldPlan plan, final Set<String> populatedPaths) {
+        final List<String> found = recipientsAsActor(plan);
+        if (found.isEmpty()) {
+            return;
+        }
+        final boolean email = populatedPaths.stream().anyMatch(path -> path.contains("Send/Payload/Email"))
+                              || plan.leafFields().stream().anyMatch(field -> NullSafe.string(field.source())
+                .contains("Send/Payload/Email"));
+        throw new ToolRefusal(recipientsRefusal(found, email));
     }
 
     /// Why a plan that feeds the user who acted from a Send's recipients is refused, and where they go instead.

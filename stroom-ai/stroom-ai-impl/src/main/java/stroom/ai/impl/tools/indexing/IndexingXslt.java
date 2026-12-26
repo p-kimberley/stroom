@@ -25,6 +25,7 @@ import stroom.ai.impl.tools.generation.XmlElement;
 import stroom.ai.impl.tools.generation.XmlSerialiser;
 import stroom.ai.impl.tools.generation.XsltComments;
 import stroom.ai.impl.tools.validation.XmlTrees;
+import stroom.ai.impl.tools.validation.XsltExpressions;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -73,6 +74,7 @@ final class IndexingXslt {
         // Stand-ins for none the user chose to leave out are skipped wherever a field is read (its guard, its value,
         // its object's guard): each field's source passes over them.
         final FieldPlan plan = leavingOut(given);
+        final PlanExpressions functions = PlanExpressions.of(plan);
         final Set<String> taken = new HashSet<>();
         final List<Part> parts;
         final List<String> shapes;
@@ -82,7 +84,7 @@ final class IndexingXslt {
         final String open;
         final String shut;
         if (FieldPlan.LUCENE.equals(plan.backend())) {
-            parts = luceneParts(plan);
+            parts = luceneParts(plan, functions);
             shapes = List.of();
             head = "xmlns=\"records:2\"";
             record = "<records xsi:schemaLocation=\"records:2 file://records-v2.0.xsd\" version=\"2.0\">";
@@ -90,7 +92,7 @@ final class IndexingXslt {
             open = "<record>";
             shut = "</record>";
         } else {
-            final ElasticDocument document = new ElasticDocument(plan, taken);
+            final ElasticDocument document = new ElasticDocument(plan, taken, functions);
             parts = document.parts();
             shapes = document.templates();
             head = "xmlns=\"http://www.w3.org/2005/xpath-functions\"";
@@ -127,10 +129,15 @@ final class IndexingXslt {
         }
         final List<String> after = new ArrayList<>(own);
         after.addAll(shapes);
+        after.addAll(functions.xslt());
         final String text = "<xsl:stylesheet xpath-default-namespace=\"" + plan.eventsNamespaceOrStandard() + "\" "
                             + head + "\n"
                             + "    xmlns:stroom=\"stroom\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" "
-                            + "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" version=\"" + version + "\">\n"
+                            + "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"" + (functions.isEmpty()
+                                    ? ""
+                                    : XsltExpressions.declarations() + " exclude-result-prefixes=\""
+                                      + XsltExpressions.PREFIX + " xs\"")
+                            + " version=\"" + version + "\">\n"
                             + plan.importLines() + standInVariables(plan)
                             + "  <xsl:template match=\"/Events\">\n"
                             + "    " + record + "\n"
@@ -258,7 +265,7 @@ final class IndexingXslt {
     }
 
     // Grouped as the Events are: what each part of the Event (EventTime, EventSource, EventDetail) gives.
-    private static List<Part> luceneParts(final FieldPlan plan) {
+    private static List<Part> luceneParts(final FieldPlan plan, final PlanExpressions functions) {
         final Map<String, List<String>> groups = new LinkedHashMap<>();
         for (final PlannedField field : plan.fields()) {
             if (plan.writtenBy(field.name()) != null) {
@@ -274,19 +281,30 @@ final class IndexingXslt {
             // One data element per value: a field of several (repeated Data elements, say) is multi-valued in
             // Lucene, not one value of them joined by spaces (e.g. two ports indexed as "80 443").
             // A union's values each once (the same user as actor and as the one authenticated).
-            final String each = FieldPlans.branches(field.source()).size() > 1
+            final boolean union = FieldPlans.branches(field.source()).size() > 1;
+            final String each = union
                     ? "distinct-values(" + field.source() + ")"
                     : field.source();
-            final String one = "<data name=\"" + field.name() + "\" value=\"{" + FieldPlans.quoted(field.value(null))
-                               + "}\" />";
-            // Where the field's transform may give no value (hex_to_long), written only where it gives one.
-            final String present = field.selected(field.source());
-            final String line = field.multiple()
-                    ? "      <xsl:for-each select=\"" + FieldPlans.quoted(field.selected(each)) + "\"><data name=\""
-                      + field.name() + "\" value=\"{" + FieldPlans.quoted(field.value(".")) + "}\" /></xsl:for-each>"
-                    : present.equals(field.source())
-                            ? "      " + one
-                            : "      <xsl:if test=\"" + FieldPlans.quoted(present) + "\">" + one + "</xsl:if>";
+            final String one = "<data name=\"" + field.name() + "\" value=\"{"
+                               + FieldPlans.quoted(field.value(null, functions)) + "}\" />";
+            // Where the field's value expression may give no value, written only where it gives one.
+            final String present = field.selected(field.source(), functions);
+            final String line;
+            if (field.multiple() && field.hasExpression()) {
+                // Each value the expression gives a value of its own (a union's each once), whichever node gave it.
+                final String values = union
+                        ? "distinct-values(" + field.value(null, functions) + ")"
+                        : field.value(null, functions);
+                line = "      <xsl:for-each select=\"" + FieldPlans.quoted(values) + "\"><data name=\""
+                       + field.name() + "\" value=\"{.}\" /></xsl:for-each>";
+            } else if (field.multiple()) {
+                line = "      <xsl:for-each select=\"" + FieldPlans.quoted(each) + "\"><data name=\""
+                       + field.name() + "\" value=\"{.}\" /></xsl:for-each>";
+            } else {
+                line = present.equals(field.source())
+                        ? "      " + one
+                        : "      <xsl:if test=\"" + FieldPlans.quoted(present) + "\">" + one + "</xsl:if>";
+            }
             groups.computeIfAbsent(first.startsWith("@")
                     ? ""
                     : first, key -> new ArrayList<>()).add(line);

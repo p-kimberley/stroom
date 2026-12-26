@@ -3308,7 +3308,6 @@
       "type": "id",
       "source": "@StreamId",
       "description": "",
-      "transform": null,
       "multiple": false
      },
      {
@@ -3316,7 +3315,6 @@
       "type": "id",
       "source": "@EventId",
       "description": "",
-      "transform": null,
       "multiple": false
      },
      {
@@ -3324,7 +3322,6 @@
       "type": "date",
       "source": "EventTime/TimeCreated",
       "description": "",
-      "transform": null,
       "multiple": false
      },
      {
@@ -3332,7 +3329,6 @@
       "type": "keyword",
       "source": "EventSource/User/Id",
       "description": "",
-      "transform": null,
       "multiple": false
      },
      {
@@ -3340,7 +3336,6 @@
       "type": "keyword",
       "source": "EventDetail/*/Resource/URL",
       "description": "",
-      "transform": null,
       "multiple": false
      },
      {
@@ -3348,7 +3343,6 @@
       "type": "keyword",
       "source": "EventDetail/*/Resource/HTTPMethod",
       "description": "",
-      "transform": null,
       "multiple": false
      },
      {
@@ -3356,7 +3350,6 @@
       "type": "long",
       "source": "EventDetail/*/Resource/InboundSize",
       "description": "",
-      "transform": null,
       "multiple": false
      }
     ],
@@ -3390,7 +3383,6 @@
       "type": "id",
       "source": "@StreamId",
       "description": "",
-      "transform": null,
       "multiple": false
      },
      {
@@ -3398,7 +3390,6 @@
       "type": "id",
       "source": "@EventId",
       "description": "",
-      "transform": null,
       "multiple": false
      },
      {
@@ -3406,7 +3397,6 @@
       "type": "date",
       "source": "EventTime/TimeCreated",
       "description": "",
-      "transform": null,
       "multiple": false
      },
      {
@@ -3414,7 +3404,6 @@
       "type": "keyword",
       "source": "EventSource/User/Id",
       "description": "",
-      "transform": null,
       "multiple": false
      },
      {
@@ -3422,7 +3411,6 @@
       "type": "keyword",
       "source": "EventDetail/*/Resource/URL",
       "description": "",
-      "transform": null,
       "multiple": false
      },
      {
@@ -3430,7 +3418,6 @@
       "type": "keyword",
       "source": "EventDetail/*/Resource/Method",
       "description": "",
-      "transform": null,
       "multiple": false
      },
      {
@@ -3438,7 +3425,6 @@
       "type": "long",
       "source": "EventDetail/*/Resource/InboundSize",
       "description": "",
-      "transform": null,
       "multiple": false
      }
     ],
@@ -3780,7 +3766,6 @@
       "type": "id",
       "source": "@StreamId",
       "description": "",
-      "transform": null,
       "multiple": false
      },
      {
@@ -3788,7 +3773,6 @@
       "type": "id",
       "source": "@EventId",
       "description": "",
-      "transform": null,
       "multiple": false
      },
      {
@@ -3796,7 +3780,6 @@
       "type": "date",
       "source": "EventTime/TimeCreated",
       "description": "",
-      "transform": null,
       "multiple": false
      },
      {
@@ -3804,7 +3787,6 @@
       "type": "keyword",
       "source": "EventSource/User/Id",
       "description": "",
-      "transform": null,
       "multiple": false
      },
      {
@@ -3812,7 +3794,6 @@
       "type": "keyword",
       "source": "EventDetail/*/Resource/URL",
       "description": "",
-      "transform": null,
       "multiple": false
      },
      {
@@ -3820,7 +3801,6 @@
       "type": "keyword",
       "source": "EventDetail/*/Resource/HTTPMethod",
       "description": "",
-      "transform": null,
       "multiple": false
      },
      {
@@ -3828,7 +3808,6 @@
       "type": "long",
       "source": "EventDetail/*/Resource/InboundSize",
       "description": "",
-      "transform": null,
       "multiple": false
      }
     ],
@@ -3855,7 +3834,7 @@
   ],
   "result": {
    "StreamId": [
-    "{\"description\": \"\", \"multiple\": false, \"name\": \"StreamId\", \"source\": \"@StreamId\", \"transform\": null, \"type\": \"id\"}",
+    "{\"description\": \"\", \"multiple\": false, \"name\": \"StreamId\", \"source\": \"@StreamId\", \"type\": \"id\"}",
     "StreamId (id) from @StreamId",
     [
      "StreamId"
@@ -3865,7 +3844,7 @@
     ]
    ],
    "EventId": [
-    "{\"description\": \"\", \"multiple\": false, \"name\": \"EventId\", \"source\": \"@EventId\", \"transform\": null, \"type\": \"id\"}",
+    "{\"description\": \"\", \"multiple\": false, \"name\": \"EventId\", \"source\": \"@EventId\", \"type\": \"id\"}",
     "EventId (id) from @EventId",
     [
      "EventId"
@@ -3875,7 +3854,7 @@
     ]
    ],
    "@timestamp": [
-    "{\"description\": \"\", \"multiple\": false, \"name\": \"@timestamp\", \"source\": \"EventTime/TimeCreated\", \"transform\": null, \"type\": \"date\"}",
+    "{\"description\": \"\", \"multiple\": false, \"name\": \"@timestamp\", \"source\": \"EventTime/TimeCreated\", \"type\": \"date\"}",
     "@timestamp (date) from EventTime/TimeCreated",
     [
      "@timestamp"
@@ -3885,7 +3864,7 @@
     ]
    ],
    "user.name": [
-    "{\"description\": \"\", \"multiple\": false, \"name\": \"user.name\", \"source\": \"EventSource/User/Id\", \"transform\": null, \"type\": \"keyword\"}",
+    "{\"description\": \"\", \"multiple\": false, \"name\": \"user.name\", \"source\": \"EventSource/User/Id\", \"type\": \"keyword\"}",
     "user.name (keyword) from EventSource/User/Id",
     [
      "name"
@@ -3895,7 +3874,7 @@
     ]
    ],
    "url.original": [
-    "{\"description\": \"\", \"multiple\": false, \"name\": \"url.original\", \"source\": \"EventDetail/*/Resource/URL\", \"transform\": null, \"type\": \"keyword\"}",
+    "{\"description\": \"\", \"multiple\": false, \"name\": \"url.original\", \"source\": \"EventDetail/*/Resource/URL\", \"type\": \"keyword\"}",
     "url.original (keyword) from EventDetail/*/Resource/URL",
     [
      "original"
@@ -3905,7 +3884,7 @@
     ]
    ],
    "http.request.method": [
-    "{\"description\": \"\", \"multiple\": false, \"name\": \"http.request.method\", \"source\": \"EventDetail/*/Resource/HTTPMethod\", \"transform\": null, \"type\": \"keyword\"}",
+    "{\"description\": \"\", \"multiple\": false, \"name\": \"http.request.method\", \"source\": \"EventDetail/*/Resource/HTTPMethod\", \"type\": \"keyword\"}",
     "http.request.method (keyword) from EventDetail/*/Resource/HTTPMethod",
     [
      "method"
@@ -3915,7 +3894,7 @@
     ]
    ],
    "http.request.body.bytes": [
-    "{\"description\": \"\", \"multiple\": false, \"name\": \"http.request.body.bytes\", \"source\": \"EventDetail/*/Resource/InboundSize\", \"transform\": null, \"type\": \"long\"}",
+    "{\"description\": \"\", \"multiple\": false, \"name\": \"http.request.body.bytes\", \"source\": \"EventDetail/*/Resource/InboundSize\", \"type\": \"long\"}",
     "http.request.body.bytes (long) from EventDetail/*/Resource/InboundSize",
     [
      "bytes"

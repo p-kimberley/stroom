@@ -19,6 +19,7 @@ package stroom.ai.impl.tools.indexing;
 import stroom.ai.impl.tools.JsonValues;
 import stroom.ai.impl.tools.generation.ModelReader;
 import stroom.ai.impl.tools.sample.FieldNames;
+import stroom.ai.impl.tools.validation.XsltExpressions;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
@@ -38,9 +39,12 @@ import java.util.Set;
 /// @param type        Its logical type: one of [FieldPlans#LOGICAL_TYPES].
 /// @param source      XPath from the Event element, e.g. `EventSource/User/Id` or `@StreamId`.
 /// @param description What it holds (empty by default).
-/// @param transform   `outcome`: an Outcome/Success (true/false) as ECS's event.outcome (success/failure); left out
-///                    with no Outcome. `hex_to_long`, for a field of type long: a hexadecimal value (`0x17a8` or
-///                    `17a8`) as its decimal number (6056); left out where it isn't one. Null for none.
+/// @param expression  `value`, for a field read from its source: an XPath expression giving the value written from
+///                    each value the source selects (`.`, a node of the Event, from which the whole Event is
+///                    reachable, e.g. `ancestor::Event/EventSource/Device/HostName`), evaluated by the indexing XSLT
+///                    and by the tools' checks alike ([XsltExpressions]), e.g. `lower-case(.)`, or
+///                    `if (. = 'false') then 'failure' else 'success'` for ECS's event.outcome. Each item it gives is a
+///                    value; an empty result (or an empty string) writes nothing. Null for the source's own value.
 /// @param multiple    Set by the tools: the source can hold several values in one event (a repeatable element on its
 ///                    path, by the event-logging schema, e.g. Data), so they are written as an array (Elasticsearch)
 ///                    or each as a value (Lucene).
@@ -59,18 +63,20 @@ public record PlannedField(String name,
                            String type,
                            String source,
                            String description,
-                           String transform,
+                           String expression,
                            boolean multiple,
                            List<PlannedField> items,
                            String distinctBy,
                            String constant) {
 
-    /// The transform writing an Outcome/Success as ECS's event.outcome.
-    public static final String OUTCOME = "outcome";
-    /// The transform writing a hexadecimal value as its decimal number, for a field of type long.
-    public static final String HEX_TO_LONG = "hex_to_long";
-    /// The transforms a field may have.
-    public static final List<String> TRANSFORMS = List.of(OUTCOME, HEX_TO_LONG);
+    /// The value expression writing an Outcome/Success (true/false) as ECS's event.outcome (success/failure).
+    public static final String OUTCOME = "if (. = 'false') then 'failure' else 'success'";
+    /// The value expression writing a hexadecimal value (`0x17a8` or `17a8`) as its decimal number (6056), for a
+    /// field of type long: none where it isn't one, as Stroom's stroom:hex-to-dec gives none.
+    public static final String HEX_TO_LONG = "if (normalize-space(.)) then "
+                                             + "stroom:hex-to-dec(replace(normalize-space(.), '^0[xX]', '')) else ()";
+    /// The parameter a field's value expression reads as `.` in the function it is evaluated in.
+    public static final String VALUE_PARAM = "value";
     /// The type of a field whose values are objects ([#items()]).
     public static final String OBJECT = "object";
     /// The type of a field holding one value in every document ([#constant()]), only on the user's request.
@@ -119,7 +125,7 @@ public record PlannedField(String name,
     /// @param name   Field name in the index.
     /// @param type   Its logical type.
     /// @param source XPath from the Event element.
-    /// @return The field, with no description, transform or several values.
+    /// @return The field, with no description, value expression or several values.
     public static PlannedField of(final String name, final String type, final String source) {
         return builder()
                 .name(name)
@@ -164,7 +170,9 @@ public record PlannedField(String name,
                         ? fields.string("source", "")
                         : fields.requiredString("source"),
                 fields.string("description", ""),
-                fields.optionalLiteral("transform", TRANSFORMS),
+                constant
+                        ? null
+                        : fields.optionalString("value"),
                 fields.bool("multiple", false),
                 fields.models("items", (value, at) -> read(reader, value, at)),
                 fields.optionalString("distinct_by"),
@@ -176,17 +184,25 @@ public record PlannedField(String name,
             if (wrong != null) {
                 fields.valueError(wrong);
             }
-        } else if (fields.ok() && fields.has("value")) {
-            fields.valueError("value is for a field of type constant (one value in every document), not "
-                              + field.type());
         }
-        if (fields.ok() && HEX_TO_LONG.equals(field.transform()) && !"long".equals(field.type())) {
-            fields.valueError("transform " + HEX_TO_LONG + " writes a number: give the field type long, not "
-                              + field.type());
+        if (fields.ok() && JsonValues.truthy(fields.input().get("transform"))) {
+            fields.valueError("a field has no transform: give value, an XPath expression on the source's value (.), "
+                              + "e.g. \"" + OUTCOME + "\" for an Outcome/Success, or \"" + HEX_TO_LONG + "\" for a "
+                              + "hexadecimal number in a field of type long");
         }
-        if (fields.ok() && field.isDynamic() && (field.transform() != null || !field.items().isEmpty())) {
+        if (fields.ok() && field.isDynamic() && (field.expression() != null || !field.items().isEmpty())) {
             fields.valueError("a field of type dynamic holds a nested Data's names and values as they are: no "
-                              + "transform or items");
+                              + "value or items");
+        }
+        if (fields.ok() && field.isObjects() && field.expression() != null) {
+            fields.valueError("a field of type object writes an object per element: give each item its own value "
+                              + "instead");
+        }
+        if (fields.ok() && field.expression() != null) {
+            final String wrong = expressionProblem(field.expression());
+            if (wrong != null) {
+                fields.valueError("value " + field.expression() + " can't be written: " + wrong);
+            }
         }
         if (fields.ok()) {
             final String wrong = objectProblem(field);
@@ -208,8 +224,8 @@ public record PlannedField(String name,
             return "a field of type constant holds its value in every document, read from nowhere: leave out its "
                    + "source";
         }
-        if (field.transform() != null || field.multiple() || !field.items().isEmpty()) {
-            return "a field of type constant is one value: no transform, multiple or items";
+        if (field.multiple() || !field.items().isEmpty()) {
+            return "a field of type constant is one value: no multiple or items";
         }
         return null;
     }
@@ -234,6 +250,25 @@ public record PlannedField(String name,
         return null;
     }
 
+    /// What is wrong with a value expression, or null: refused, not compiling as the body of the function it is
+    /// evaluated in, or a regular expression that matches a zero-length string.
+    ///
+    /// @param expression A value expression.
+    /// @return What is wrong, or null.
+    public static String expressionProblem(final String expression) {
+        if (expression.isBlank()) {
+            return "it is empty: leave value out for the source's own value";
+        }
+        return XsltExpressions.problem(VALUE_PARAM, select(expression), expression);
+    }
+
+    /// @param expression A value expression.
+    /// @return The body of the function evaluating it: each value it gives from the value read (`$value`), an empty
+    /// one left out.
+    public static String select(final String expression) {
+        return "($" + VALUE_PARAM + " ! (" + expression + "))[string(.)]";
+    }
+
     /// @return It as JSON, the form it is kept in (and as Jackson writes it).
     @JsonValue
     public Map<String, Object> toJson() {
@@ -241,12 +276,13 @@ public record PlannedField(String name,
         json.put("name", name);
         json.put("type", type);
         json.put("source", source);
-        // Only for a constant: a plan without any is kept as it always has been.
+        // A constant's value, or a value expression: only where there is one.
         if (constant != null) {
             json.put("value", constant);
+        } else if (expression != null) {
+            json.put("value", expression);
         }
         json.put("description", description);
-        json.put("transform", transform);
         json.put("multiple", multiple);
         // Only for a field of objects: a plan without any is kept as it always has been.
         if (!items.isEmpty()) {
@@ -291,60 +327,40 @@ public record PlannedField(String name,
                         .source(String.join(" | ",
                                 branches.stream().map(branch -> branch + "/" + item.source()).toList()))
                         .description(item.description())
-                        .transform(item.transform())
+                        .expression(item.expression())
                         .multiple(true)
                         .build())
                 .toList();
     }
 
-    /// @param at The source relative to a template's element, or null for the source itself.
-    /// @return The XPath for the value written.
-    public String value(final String at) {
+    /// @return True if a value expression gives the values written ([#expression()]), not the source's own.
+    public boolean hasExpression() {
+        return expression != null;
+    }
+
+    /// @param at        The source relative to a template's element, or null for the source itself.
+    /// @param functions The plan's expressions, as the indexing XSLT's functions.
+    /// @return The XPath for the values written: the source's, or each it selects through the value expression's
+    /// function.
+    public String value(final String at, final PlanExpressions functions) {
         final String path = JsonValues.truthy(at)
                 ? at
                 : source;
-        if (OUTCOME.equals(transform)) {
-            return path + " ! (if (. = 'false') then 'failure' else 'success')";
+        if (expression == null) {
+            return path;
         }
-        if (HEX_TO_LONG.equals(transform)) {
-            // A value that isn't hexadecimal gives none (stroom:hex-to-dec warns of it); an empty one isn't tried.
-            return "(" + path + ")[normalize-space(.)] ! stroom:hex-to-dec(replace(normalize-space(.), '^0[xX]', ''))";
-        }
-        return path;
+        return "(" + path + ") ! " + functions.call(expression, ".");
     }
 
-    /// @param path A path the field's values are read from (its source, or as a template reads it).
-    /// @return The path's nodes (or values) the field writes a value for: with `hex_to_long`, those that read as a
-    /// hexadecimal number (otherwise an empty value is written, which a number field can't take); the path itself for
-    /// any other field.
-    public String selected(final String path) {
-        if (HEX_TO_LONG.equals(transform)) {
-            return "(" + path + ")[exists(" + value(".") + ")]";
+    /// @param path      A path the field's values are read from (its source, or as a template reads it).
+    /// @param functions The plan's expressions, as the indexing XSLT's functions.
+    /// @return The path's nodes the field writes a value for: with a value expression, those it gives a value for
+    /// (otherwise an empty value is written); the path itself for any other field.
+    public String selected(final String path, final PlanExpressions functions) {
+        if (expression == null) {
+            return path;
         }
-        return path;
-    }
-
-    /// A value as the indexing XSLT writes it for a field's transform ([#value(String)]), as the plan's checks read
-    /// the sample's events.
-    ///
-    /// @param transform The field's transform, or null.
-    /// @param value     A value its source selects.
-    /// @return The value written, or null where none is (a value `hex_to_long` can't read).
-    public static String written(final String transform, final String value) {
-        if (OUTCOME.equals(transform)) {
-            return "false".equals(value)
-                    ? "failure"
-                    : "success";
-        }
-        if (HEX_TO_LONG.equals(transform)) {
-            final String hex = value.strip().replaceFirst("^0[xX]", "");
-            try {
-                return Long.toString(Long.parseLong(hex, 16));
-            } catch (final NumberFormatException e) {
-                return null;
-            }
-        }
-        return value;
+        return "(" + path + ")[exists(" + functions.call(expression, ".") + ")]";
     }
 
     /// @param multiple Whether the source can hold several values in one event.
@@ -370,7 +386,7 @@ public record PlannedField(String name,
         private String type;
         private String source;
         private String description;
-        private String transform;
+        private String expression;
         private boolean multiple = false;
         private List<PlannedField> items = List.of();
         private String distinctBy;
@@ -384,7 +400,7 @@ public record PlannedField(String name,
             this.type = field.type;
             this.source = field.source;
             this.description = field.description;
-            this.transform = field.transform;
+            this.expression = field.expression;
             this.multiple = field.multiple;
             this.items = field.items;
             this.distinctBy = field.distinctBy;
@@ -419,10 +435,10 @@ public record PlannedField(String name,
             return this;
         }
 
-        /// @param transform Its transform, or null.
+        /// @param expression Its value expression, or null for the source's own value.
         /// @return This builder.
-        public Builder transform(final String transform) {
-            this.transform = transform;
+        public Builder expression(final String expression) {
+            this.expression = expression;
             return this;
         }
 
@@ -456,7 +472,8 @@ public record PlannedField(String name,
 
         /// @return The field built, defaults filled in as the record's constructor fills them.
         public PlannedField build() {
-            return new PlannedField(name, type, source, description, transform, multiple, items, distinctBy, constant);
+            return new PlannedField(name, type, source, description, expression, multiple, items, distinctBy,
+                    constant);
         }
     }
 }

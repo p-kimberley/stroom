@@ -75,7 +75,7 @@ class TestPlannedValues {
                 .name("event.outcome")
                 .type("keyword")
                 .source("EventDetail/Authenticate/Outcome/Success")
-                .transform("outcome")
+                .expression(PlannedField.OUTCOME)
                 .build(),
                 PlannedField.of("user.name", "keyword", "EventSource/User/Id"))
                 .withStandIns(Map.of("-", Discovery.LEAVE_OUT));

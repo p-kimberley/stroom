@@ -287,19 +287,9 @@
     ],
     "msg": "Input should be a valid string",
     "input": null
-   },
-   {
-    "type": "literal_error",
-    "loc": [
-     "fields",
-     0,
-     "transform"
-    ],
-    "msg": "Input should be 'outcome' or 'hex_to_long'",
-    "input": "upper"
    }
   ],
-  "message": "2 validation errors for FieldPlan\nfields.0.description\n  Input should be a valid string [type=string_type]\nfields.0.transform\n  Input should be 'outcome' or 'hex_to_long' [type=literal_error]"
+  "message": "1 validation error for FieldPlan\nfields.0.description\n  Input should be a valid string [type=string_type]"
  },
  {
   "input": {
@@ -407,7 +397,6 @@
      "type": "id",
      "source": "stroom:stream-id()",
      "description": "",
-     "transform": null,
      "multiple": false
     },
     {
@@ -415,7 +404,6 @@
      "type": "id",
      "source": "stroom:record-no()",
      "description": "",
-     "transform": null,
      "multiple": false
     },
     {
@@ -423,7 +411,6 @@
      "type": "date",
      "source": "ts",
      "description": "",
-     "transform": null,
      "multiple": false
     }
    ],

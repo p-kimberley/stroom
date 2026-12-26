@@ -52,7 +52,7 @@ field_map:
   # A Network action's port written on its Device, its outcome, and the web request it carries (its Payload).
   EventDetail/Network/*/Source/Device/Port: {name: source.port, type: long}
   EventDetail/Network/*/Destination/Device/Port: {name: destination.port, type: long}
-  EventDetail/Network/*/Outcome/Success: {name: event.outcome, type: keyword, transform: outcome}
+  EventDetail/Network/*/Outcome/Success: {name: event.outcome, type: keyword, value: "if (. = 'false') then 'failure' else 'success'"}
   EventDetail/Network/*/Outcome/Description: {name: event.reason, type: keyword}
   EventDetail/Network/*/Payload/Resource/URL: {name: url.original, type: keyword}
   EventDetail/Network/*/Payload/Resource/Referrer: {name: http.request.referrer, type: keyword}
@@ -156,7 +156,7 @@ field_map:
   # Outcome is success in event-logging, so the field is left out rather than guessed). Its reason: the Outcome's
   # Description, else its Reason.
   EventDetail/*/Action: {name: event.action, type: keyword, fallback: EventDetail/TypeId}
-  EventDetail/*/Outcome/Success: {name: event.outcome, type: keyword, transform: outcome}
+  EventDetail/*/Outcome/Success: {name: event.outcome, type: keyword, value: "if (. = 'false') then 'failure' else 'success'"}
   EventDetail/*/Outcome/Description: {name: event.reason, type: keyword}
   EventDetail/*/Outcome/Reason: {name: event.reason, type: keyword}
   EventDetail/*/Rule: {name: rule.name, type: keyword}

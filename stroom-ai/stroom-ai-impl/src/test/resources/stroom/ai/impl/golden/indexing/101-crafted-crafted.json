@@ -10,7 +10,6 @@
     "type": "id",
     "source": "stroom:stream-id()",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -18,7 +17,6 @@
     "type": "id",
     "source": "stroom:record-no()",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -26,7 +24,6 @@
     "type": "date",
     "source": "header.time",
     "description": "",
-    "transform": null,
     "multiple": false
    }
   ],

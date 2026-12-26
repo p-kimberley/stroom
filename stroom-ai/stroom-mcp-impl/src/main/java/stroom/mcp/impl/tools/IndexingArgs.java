@@ -24,6 +24,7 @@ import stroom.ai.impl.tools.generation.ModelReader;
 import stroom.ai.impl.tools.generation.SharedTemplate;
 import stroom.ai.impl.tools.indexing.Discovery;
 import stroom.ai.impl.tools.indexing.FieldPlan;
+import stroom.ai.impl.tools.indexing.IndexVariable;
 import stroom.ai.impl.tools.indexing.PlannedField;
 import stroom.ai.impl.tools.sample.ToolJson;
 
@@ -98,6 +99,23 @@ final class IndexingArgs {
             }
         }
         return fields;
+    }
+
+    /// @param call A call.
+    /// @param name The index name variables' argument.
+    /// @return The index name variables given (none when the argument isn't).
+    /// @throws ToolRefusal for one that isn't valid.
+    static List<IndexVariable> indexVariables(final ToolCall call, final String name) {
+        final List<IndexVariable> variables = new ArrayList<>();
+        for (final Object item : ToolArgs.oneOrMore(call, name)) {
+            final ModelReader reader = new ModelReader();
+            try {
+                variables.add(reader.orThrow("IndexVariable", IndexVariable.read(reader, item, List.of())));
+            } catch (final MappingValidationException e) {
+                throw new ToolRefusal(name + " isn't valid: " + MappingProblems.plainly(e));
+            }
+        }
+        return variables;
     }
 
     /// @param call A call.

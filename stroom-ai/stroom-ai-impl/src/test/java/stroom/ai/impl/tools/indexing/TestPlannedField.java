@@ -39,20 +39,16 @@ class TestPlannedField {
     private static final String NS = "event-logging:3";
 
     @Test
-    void hexToLongIsForALongFieldAndWritesAHexValueAsItsDecimalNumber() {
+    void aHexValueIsWrittenAsItsDecimalNumberByAValueExpressionCallingStroomsHexToDec() {
         final PlannedField field = PlannedField.fromJson(Map.of("name", "process.pid", "type", "long", "source",
-                "EventDetail/Process/Id", "transform", PlannedField.HEX_TO_LONG));
+                "EventDetail/Process/Id", "value", PlannedField.HEX_TO_LONG));
 
-        assertThat(field.value(null)).isEqualTo("(EventDetail/Process/Id)[normalize-space(.)] ! stroom:hex-to-dec("
-                                                + "replace(normalize-space(.), '^0[xX]', ''))");
-        assertThat(PlannedField.written(PlannedField.HEX_TO_LONG, "0x17a8")).isEqualTo("6056");
-        assertThat(PlannedField.written(PlannedField.HEX_TO_LONG, " 17A8 ")).isEqualTo("6056");
-        assertThat(PlannedField.written(PlannedField.HEX_TO_LONG, "0x")).isNull();
-        assertThat(PlannedField.written(PlannedField.HEX_TO_LONG, "pid 12")).isNull();
-        assertThat(PlannedField.written(PlannedField.HEX_TO_LONG, "")).isNull();
-        assertThatThrownBy(() -> PlannedField.fromJson(Map.of("name", "process.pid", "type", "keyword", "source",
-                "EventDetail/Process/Id", "transform", PlannedField.HEX_TO_LONG)))
-                .isInstanceOf(MappingValidationException.class).hasMessageContaining("give the field type long");
+        assertThat(field.expression()).isEqualTo(PlannedField.HEX_TO_LONG);
+        assertThat(field.toJson()).containsEntry("value", PlannedField.HEX_TO_LONG).doesNotContainKey("transform");
+        // The old transform key is refused, saying what to give instead.
+        assertThatThrownBy(() -> PlannedField.fromJson(Map.of("name", "process.pid", "type", "long", "source",
+                "EventDetail/Process/Id", "transform", "hex_to_long")))
+                .isInstanceOf(MappingValidationException.class).hasMessageContaining("give value");
     }
 
     @Test
@@ -63,7 +59,7 @@ class TestPlannedField {
                         .name("process.pid")
                         .type("long")
                         .source("EventSource/User/Id")
-                        .transform(PlannedField.HEX_TO_LONG)
+                        .expression(PlannedField.HEX_TO_LONG)
                         .build()));
         final List<String> records = List.of(hexEvent("0x17a8"), hexEvent("17A8"), hexEvent("not hex"),
                 hexEvent(""));
@@ -125,11 +121,10 @@ class TestPlannedField {
         assertThatThrownBy(() -> PlannedField.fromJson(Map.of("name", "organisation", "type", "constant",
                 "value", "Acme", "multiple", true)))
                 .isInstanceOf(MappingValidationException.class).hasMessageContaining("is one value");
-        // A value is only for a constant.
-        assertThatThrownBy(() -> PlannedField.fromJson(Map.of("name", "host.name", "type", "keyword",
-                "source", "EventSource/Device/HostName", "value", "web01")))
-                .isInstanceOf(MappingValidationException.class)
-                .hasMessageContaining("value is for a field of type constant");
+        // Any other field's value is an XPath expression on its source's value, not a constant.
+        assertThat(PlannedField.fromJson(Map.of("name", "host.name", "type", "keyword",
+                "source", "EventSource/Device/HostName", "value", "lower-case(.)")).expression())
+                .isEqualTo("lower-case(.)");
     }
 
     @Test
@@ -261,7 +256,7 @@ class TestPlannedField {
         assertThat(PlannedField.fromJson(field.toJson())).isEqualTo(field);
         assertThatThrownBy(() -> PlannedField.fromJson(IndexingFixtures.json(
                 "{\"name\": \"d\", \"type\": \"dynamic\", \"source\": \"EventDetail/Data[@Name='d']\", "
-                + "\"transform\": \"outcome\"}"))).hasMessageContaining("no transform or items");
+                + "\"value\": \"lower-case(.)\"}"))).hasMessageContaining("no value or items");
         assertThatThrownBy(() -> PlannedField.fromJson(IndexingFixtures.json(
                 "{\"name\": \"d\", \"type\": \"flattened\", \"source\": \"EventDetail/Data[@Name='d']\"}")))
                 .hasMessageContaining("type");

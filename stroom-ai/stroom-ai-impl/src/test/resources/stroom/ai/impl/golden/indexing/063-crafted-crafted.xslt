@@ -1,5 +1,5 @@
 <?xml version="1.1" encoding="UTF-8"?>
-<xsl:stylesheet xmlns="records:2" xmlns:stroom="stroom" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xpath-default-namespace="event-logging:3" version="3.0">
+<xsl:stylesheet xmlns="records:2" xmlns:stroom="stroom" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:plan="urn:stroom:index-plan" xmlns:xs="http://www.w3.org/2001/XMLSchema" xpath-default-namespace="event-logging:3" exclude-result-prefixes="plan xs" version="3.0">
   <xsl:template match="/Events">
     <records xsi:schemaLocation="records:2 file://records-v2.0.xsd" version="2.0">
       <xsl:apply-templates select="Event"/>
@@ -34,11 +34,19 @@
   <xsl:template match="Event" mode="EventDetail">
     <data name="http.request.method" value="{EventDetail/*/Resource/HTTPMethod}"/>
     <data name="http.request.body.bytes" value="{EventDetail/*/Resource/InboundSize}"/>
-    <data name="event.outcome" value="{EventDetail/*/Outcome/Success ! (if (. = 'false') then 'failure' else 'success')}"/>
+    <xsl:if test="(EventDetail/*/Outcome/Success)[exists(plan:value-event.outcome(.))]">
+      <data name="event.outcome" value="{(EventDetail/*/Outcome/Success) ! plan:value-event.outcome(.)}"/>
+    </xsl:if>
     <data name="acme.ticket" value="{EventDetail/Data[@Name='ticket']/@Value}"/>
     <xsl:for-each select="EventDetail/Data[@Name=&quot;port&quot;]/@Value">
       <data name="acme.ports" value="{.}"/>
     </xsl:for-each>
     <data name="message" value="{EventDetail/Description}"/>
   </xsl:template>
+  <!-- event.outcome: the value written from each value of EventDetail/*/Outcome/Success: if (. = 'false') then
+       'failure' else 'success' -->
+  <xsl:function name="plan:value-event.outcome" as="item()*" visibility="public">
+    <xsl:param name="value" as="item()"/>
+    <xsl:sequence select="($value ! (if (. = 'false') then 'failure' else 'success'))[string(.)]"/>
+  </xsl:function>
 </xsl:stylesheet>

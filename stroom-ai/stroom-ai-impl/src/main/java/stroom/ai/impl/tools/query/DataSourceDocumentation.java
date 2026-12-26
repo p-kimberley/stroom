@@ -204,8 +204,8 @@ public class DataSourceDocumentation {
     /// The reverse of [#planned]: the fields of an index whose source, in the index plan kept with the indexing XSLT
     /// of a pipeline feeding it, is an event-logging path, e.g. the field holding `EventSource/User/Id`. Only a
     /// plain field whose source is the path itself is taken ([#sourceIs]): not one whose source is more than the
-    /// path (a union, `@StreamId`, a test), an item of an array of objects, a constant, nor one with a transform,
-    /// as none of those holds the path's value as it is. Plans the user can't view are never read.
+    /// path (a union, `@StreamId`, a test), an item of an array of objects, a constant, nor one with a value
+    /// expression, as none of those holds the path's value as it is. Plans the user can't view are never read.
     ///
     /// @param pipelines The pipelines feeding the index ([#feedingPipelines]).
     /// @param path      The path from the Event element, e.g. `EventSource/User/Id`; a step `*` matches any one
@@ -686,7 +686,7 @@ public class DataSourceDocumentation {
                                         ? field.leaves()
                                         : List.of();
                         for (final PlannedField leaf : leaves) {
-                            if (leaf.constant() == null && leaf.transform() == null
+                            if (leaf.constant() == null && !leaf.hasExpression()
                                 && sourceIs(leaf.source(), path)) {
                                 out.add(new Planned(leaf, pipeline));
                             }

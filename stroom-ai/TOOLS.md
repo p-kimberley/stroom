@@ -11406,12 +11406,45 @@ are also checked for stand-ins for none, with four treatments (missing, null, em
 stream (records:2) must be drafted with `input: delimited`, which reads each data element as a field by its name
 (profiled as XML it offers only `data@value`, and name/value lists get indexed).
 
-A field of hexadecimal values (a process id written `0x17a8`) is indexed as its number with type `long` and
-`"transform": "hex_to_long"` (`PlannedField.HEX_TO_LONG`, said in `extra_fields`' description): the indexing XSLT
-writes `stroom:hex-to-dec(replace(normalize-space(.), '^0[xX]', ''))` (6056), and writes the field only where that
-gives a value, so a value that isn't hexadecimal leaves the field out rather than an empty number
-(`PlannedField.selected`); `PlannedValues` mirrors it (`PlannedField.written`). The agent chooses it for a field it
-sees holds hexadecimal values; nothing chooses it for a source.
+A field's value may be computed from its source by a value expression, `"value"` on any field but a constant, a
+dynamic field or a field of objects (`PlannedField.expression`): an XPath expression evaluated on each value the
+source selects (`.`), the whole Event reachable from it (`ancestor::Event/...`), with no inline or higher-order
+functions (Stroom's Saxon-HE has none). Each item it gives is a value; an empty result (or an empty string) writes
+nothing, so the field is left out rather than written empty. A multiple field writes every item; a single field joins
+them with a space. Of Stroom's functions only `stroom:hex-to-dec` may be called, as Stroom evaluates it (a 64-bit
+`Long.parseLong(text, 16)`, nothing past a long); functions reading outside the event (`doc()`, `document()`,
+`unparsed-text()`, `collection()`, `environment-variable()`, ...) are refused. The indexing XSLT holds each
+distinct expression once as an `xsl:function` (`plan:value-<field>`, from `PlanExpressions`), and `PlannedValues`
+compiles and calls the same functions (`XsltExpressions`, Saxon's `callFunction`), so what the draft shows and what
+the XSLT writes can't differ. An expression that doesn't compile, or whose regular expression matches a zero-length
+string (`FORX0003`, refused by `replace()` and `tokenize()` whenever they run), is refused when the plan is read.
+The old `transform` is gone: `"transform"` is refused, saying what to give instead. The ECS outcome is
+`PlannedField.OUTCOME` (`if (. = 'false') then 'failure' else 'success'`), and a hexadecimal value (a process id
+written `0x17a8`) as its number, type `long`, is `PlannedField.HEX_TO_LONG` (`if (normalize-space(.)) then
+stroom:hex-to-dec(replace(normalize-space(.), '^0[xX]', '')) else ()`, 6056). `extra_fields`' and `changes`'
+descriptions give the guarded `if (matches(., '^\d+@')) then replace(., '^(\d+)@.*$', '$1') else ()` as their example,
+as `replace()` alone gives its input back where its pattern doesn't match.
+
+An Elasticsearch index name may hold variables set per event (`windows-events{_suffix}-v1`), each defined in
+`index_variables` (`IndexVariable`): `{"name": "_suffix", "cases": [{"when": ..., "value": ...}], "value": ...,
+"otherwise": "std"}`. The first case whose test holds gives the value, else `value` (each an XPath expression on the
+Event, as `drop_when`'s tests); the first non-empty item is lower-cased and each character an index name can't hold
+(`\ / * ? " < > | , # :` or white space) made `-`; `otherwise`, a constant and required, is the value where they give
+none, as Stroom's indexing filter fails a document whose variable is missing or empty. A variable's name starts with `_`
+so the filter leaves it out of the document. The plan is refused where the index name holds a `{variable}` with no
+definition, a definition isn't in the name, a variable is given twice, a field has a variable's name, the backend is
+Lucene or the index a discovery one, or the name with every variable its `otherwise` is one Elasticsearch refuses
+(lower case, no `-`, `_` or `+` first, at most 255 bytes). The indexing XSLT writes each variable first in the
+document, from an `xsl:function` (`plan:variable_<name>`). `changes={"index_variables": [...]}` replaces them; a
+redraft keeps the kept plan's unless others are given.
+
+With value expressions or variables, a draft (and an amendment) reads the first records of its Events streams (100 a
+stream, 300 in all, `PlanSampleValues`) and shows, below the plan's table, what each expression gives over them
+(events with a value, the first distinct values) and the index names with the events going to each (`sample_values`,
+`index_names` in the result). It notes values identical to the source's (a pattern that didn't match), with the
+guarded form to use, and expressions giving no value at all. Nothing is kept, and the call is refused, where an
+expression fails on an event, a `long`, `double` or `id` field is given values that aren't numbers, or an index name
+over the sample is one Elasticsearch refuses.
 
 A constant field holds the same value in every document, only on the user's request (never by default):
 `{"name": ..., "type": "constant", "value": ...}` with no source, in `extra_fields` or `changes.fields`
@@ -13049,11 +13082,12 @@ them in.
 
 * **`FieldPlan`**, **`PlannedField`**, **`Discovery`**: the plan. A `FieldPlan` has `backend`, `index_name`,
   `time_field`, `fields`, `drop_when`, `discovery`, `imports`, `shared`, `subobjects`, `convention`,
-  `custom_namespaces`, `style` (the XSLT style from an AGENTS doc's style section, else defaults) and `stand_ins`. A
+  `custom_namespaces`, `style` (the XSLT style from an AGENTS doc's style section, else defaults), `stand_ins` and
+  `index_variables` (written only when there are any). A
   `PlannedField` has `name`, `type` (`id`, `keyword`, `text`, `date`, `long`, `double`, `boolean`, `ip`, or `object`),
-  `source`, `description`, `transform` (`outcome`; `hex_to_long`, for type `long`: a hexadecimal value, `0x17a8` or
-  `17a8`, written as its number by `stroom:hex-to-dec`, and no value at all where it isn't one, as `PlannedValues`
-  counts it), `multiple`, and for a field of objects `items` and `distinct_by`
+  `source`, `description`, `value` (a constant's value, or any other field's value expression on its source's
+  value, `PlannedField.expression`, written only when given), `multiple`, and for a field of objects `items` and
+  `distinct_by`
   (written to JSON only when set, so a plan without objects is unchanged). `FieldPlan.toJson()` is what Jackson writes
   and what is kept in an XSLT doc's description, field for field, so plans already kept still read: a plan's and a
   discovery's `stand_ins` are written only when there are any, as a field's `items` and `distinct_by` are.

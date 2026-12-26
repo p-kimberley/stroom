@@ -47,7 +47,8 @@ class TestIndexPlanRedraft {
             PlannedField.of("@timestamp", "date", "EventTime/TimeCreated"),
             PlannedField.of("acme.login_name", "text", USER),
             PlannedField.of("destination.port", "long", PORT),
-            PlannedField.builder().name("event.outcome").type("keyword").source(FILE).transform("outcome").build()),
+            PlannedField.builder().name("event.outcome").type("keyword").source(FILE).expression(PlannedField.OUTCOME)
+                    .build()),
             List.of("EventDetail/TypeId = 'test'"), null, List.of(), List.of(), true, "ecs", List.of("acme"),
             XsltStyle.DEFAULT, Map.of("-", "leave_out"));
 
@@ -66,7 +67,7 @@ class TestIndexPlanRedraft {
         assertThat(plan.fields()).extracting(PlannedField::name)
                 .containsExactly("StreamId", "@timestamp", "acme.login_name", "event.outcome", "acme.session");
         assertThat(plan.fields().get(2).type()).isEqualTo("text");
-        assertThat(plan.fields().get(3).transform()).isEqualTo("outcome");
+        assertThat(plan.fields().get(3).expression()).isEqualTo(PlannedField.OUTCOME);
         assertThat(plan.customNamespaces()).containsExactly("acme");
         assertThat(plan.dropWhen()).containsExactly("EventDetail/TypeId = 'test'");
         assertThat(plan.standIns()).containsEntry("-", "leave_out");

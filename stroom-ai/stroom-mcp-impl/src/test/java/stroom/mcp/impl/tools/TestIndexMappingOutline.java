@@ -119,7 +119,6 @@ class TestIndexMappingOutline {
             field.put("type", "keyword");
             field.put("source", "EventDetail/Network/Permit/Data[@Name='Name" + k + "']/@Value");
             field.put("description", "The value of Data Name" + k + " as the source gives it.");
-            field.put("transform", null);
             field.put("multiple", false);
             fields.add(field);
             if (k < 40) {

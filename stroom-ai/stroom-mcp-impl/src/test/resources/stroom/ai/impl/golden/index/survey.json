@@ -144,7 +144,6 @@
    "type": "keyword",
    "source": "EventSource/User/Id",
    "description": "",
-   "transform": null,
    "multiple": false
   },
   "user.role": {
@@ -152,7 +151,6 @@
    "type": "keyword",
    "source": "EventSource/User/Role",
    "description": "The role the user acted in.",
-   "transform": null,
    "multiple": false
   },
   "gone": {
@@ -160,7 +158,6 @@
    "type": "keyword",
    "source": "EventDetail/Authenticate/User/Id",
    "description": "",
-   "transform": null,
    "multiple": false
   }
  }

@@ -10,7 +10,6 @@
     "type": "id",
     "source": "@StreamId",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -18,7 +17,6 @@
     "type": "id",
     "source": "@EventId",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -26,7 +24,6 @@
     "type": "date",
     "source": "EventTime/TimeCreated",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -34,7 +31,6 @@
     "type": "keyword",
     "source": "EventSource/User/Name",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -42,7 +38,6 @@
     "type": "keyword",
     "source": "EventDetail/*/Resource/URL",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -50,7 +45,6 @@
     "type": "keyword",
     "source": "EventDetail/*/Resource/HTTPMethod",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -58,7 +52,6 @@
     "type": "keyword",
     "source": "EventDetail/*/Action",
     "description": "",
-    "transform": null,
     "multiple": false
    }
   ],

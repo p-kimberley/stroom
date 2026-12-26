@@ -10,7 +10,6 @@
     "type": "id",
     "source": "@StreamId",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -18,7 +17,6 @@
     "type": "id",
     "source": "@EventId",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -26,7 +24,6 @@
     "type": "date",
     "source": "EventTime/TimeCreated",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -34,15 +31,14 @@
     "type": "keyword",
     "source": "EventDetail/*/Action",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
     "name": "event.outcome",
     "type": "keyword",
     "source": "EventDetail/*/Outcome/Success",
+    "value": "if (. = 'false') then 'failure' else 'success'",
     "description": "",
-    "transform": "outcome",
     "multiple": false
    }
   ],

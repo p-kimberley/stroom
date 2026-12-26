@@ -31,7 +31,9 @@ import stroom.ai.impl.tools.indexing.FieldPlans;
 import stroom.ai.impl.tools.indexing.PlannedField;
 import stroom.ai.impl.tools.indexing.TemplateMappings;
 import stroom.ai.impl.tools.sample.ToolJson;
+import stroom.ai.impl.tools.streams.StreamReader.Fetched;
 import stroom.ai.impl.tools.streams.StreamReader.RawHead;
+import stroom.ai.impl.tools.streams.StreamReader.Records;
 import stroom.ai.impl.tools.streams.StreamSummaries;
 import stroom.ai.impl.tools.validation.EventSchema;
 import stroom.pipeline.shared.PipelineDoc;
@@ -129,6 +131,58 @@ class TestDraftIndexMappingTool {
     // --------------------------------------------------------------------------------
     // Field names
     // --------------------------------------------------------------------------------
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void valueExpressionsAndIndexVariablesAreShownOverTheSampleWithThePlan() {
+        world.populated(ordered("EventTime/TimeCreated", 100, "EventSource/User/Id", 100, "EventDetail/TypeId", 100),
+                Map.of());
+        Mockito.when(world.processing.feeds.streamReader.readRecords(anyLong(), anyLong(), anyInt(),
+                        Mockito.nullable(String.class), anyInt()))
+                .thenReturn(new Records(List.of(typeIdEvent("4624@Microsoft-Windows/Security@1"),
+                        typeIdEvent("4634@Microsoft-Windows/Security@0"), typeIdEvent("7@Sysmon@2")),
+                        new Fetched("ACME", "Events", "", true, 3L, List.of(), List.of())));
+        final String code = "if (matches(., '^\\d+@')) then replace(., '^(\\d+)@.*$', '$1') else ()";
+
+        final Map<String, Object> result = draft("windows-{_log}-v1", ordered("convention", "ecs", "without_example",
+                true, "extra_fields", List.of(ordered("name", "event.code", "type", "long", "source",
+                        "EventDetail/TypeId", "value", code)),
+                "index_variables", List.of(ordered("name", "_log", "value",
+                        "replace(EventDetail/TypeId, '^[^@]*@([^@]+)@.*$', '$1')", "otherwise", "other"))),
+                agreeing());
+
+        assertThat(field(result, "event.code").get("value")).isEqualTo(code);
+        assertThat((List<Map<String, Object>>) ((Map<String, Object>) result.get("plan")).get("index_variables"))
+                .singleElement().satisfies(variable -> assertThat(variable).containsEntry("name", "_log")
+                        .containsEntry("otherwise", "other"));
+        assertThat(result.get("index_names")).isEqualTo(Map.of("windows-microsoft-windows-security-v1", 2,
+                "windows-sysmon-v1", 1));
+        assertThat((List<Map<String, Object>>) result.get("sample_values")).singleElement()
+                .satisfies(sample -> assertThat(sample).containsEntry("field", "event.code")
+                        .containsEntry("examples", List.of("4624", "4634", "7")));
+        assertThat(result).doesNotContainKey("shown_with_table");
+    }
+
+    @Test
+    void anIndexNameVariableWithoutItsDefinitionAndTheOldTransformAreRefused() {
+        world.populated(ordered("EventTime/TimeCreated", 100, "EventDetail/TypeId", 100), Map.of());
+
+        final ToolResult undefined = ShownFirst.execute(world.draftTool(), BuildToolCalls.call(
+                ToolName.DRAFT_INDEX_MAPPING.id(), ToolJson.dumps(ordered("backend", "elasticsearch", "index_name",
+                        "windows-{_log}-v1", "events_stream_ids", List.of(1), "convention", "ecs", "without_example",
+                        true))), agreeing());
+        assertThat(undefined.isError()).isTrue();
+        assertThat(undefined.text()).contains("{_log}").contains("index_variables");
+
+        final ToolResult transform = ShownFirst.execute(world.draftTool(), BuildToolCalls.call(
+                ToolName.DRAFT_INDEX_MAPPING.id(), ToolJson.dumps(ordered("backend", "elasticsearch", "index_name",
+                        "windows-v1", "events_stream_ids", List.of(1), "convention", "ecs", "without_example", true,
+                        "extra_fields",
+                        List.of(ordered("name", "process.pid", "type", "long", "source", "EventDetail/TypeId",
+                                "transform", "hex_to_long"))))), agreeing());
+        assertThat(transform.isError()).isTrue();
+        assertThat(transform.text()).contains("transform");
+    }
 
     @Test
     void theNamingFormIsNotShownForABuildWithNoFeedYetButAConventionDraftStillIs() {
@@ -298,7 +352,7 @@ class TestDraftIndexMappingTool {
                                                                           + "EventDetail/TypeId[not(../../"
                                                                           + "EventDetail/*/Action)]");
         assertThat(field(result, "event.code").get("source")).isEqualTo("EventDetail/TypeId");
-        assertThat(field(result, "event.outcome").get("transform")).isEqualTo("outcome");
+        assertThat(field(result, "event.outcome").get("value")).isEqualTo(PlannedField.OUTCOME);
         assertThat(field(result, "process.command_line").get("type")).isEqualTo("keyword");
         final List<String> names = fieldNames(result);
         assertThat(names).doesNotContain("authenticate.action", "authenticate.outcome.success", "process.action",
@@ -1608,7 +1662,7 @@ class TestDraftIndexMappingTool {
                         .type(field.type())
                         .source(field.source())
                         .description(field.description())
-                        .transform(field.transform())
+                        .expression(field.expression())
                         .multiple(field.multiple())
                         .items(field.items().stream()
                                 .sorted(Comparator.comparing(PlannedField::name))
@@ -1694,6 +1748,12 @@ class TestDraftIndexMappingTool {
     }
 
     @SuppressWarnings("unchecked")
+    private static String typeIdEvent(final String typeId) {
+        return "<Events xmlns=\"event-logging:3\"><Event><EventTime><TimeCreated>2026-10-11T08:00:00.000Z"
+               + "</TimeCreated></EventTime><EventSource><User><Id>alice</Id></User></EventSource><EventDetail>"
+               + "<TypeId>" + typeId + "</TypeId></EventDetail></Event></Events>";
+    }
+
     private static String timestampField(final Map<String, Object> result) {
         return String.valueOf(((Map<String, Object>) ((Map<String, Object>) result.get("plan")).get("discovery"))
                 .get("timestamp_field"));

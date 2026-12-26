@@ -10,7 +10,6 @@
     "type": "id",
     "source": "@StreamId",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -18,7 +17,6 @@
     "type": "id",
     "source": "@EventId",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -26,7 +24,6 @@
     "type": "date",
     "source": "EventTime/TimeCreated",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -34,7 +31,6 @@
     "type": "keyword",
     "source": "EventSource/User/Id",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -42,7 +38,6 @@
     "type": "keyword",
     "source": "EventSource/User/Domain",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -50,7 +45,6 @@
     "type": "ip",
     "source": "EventSource/Client/IPAddress",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -58,7 +52,6 @@
     "type": "long",
     "source": "EventSource/Client/Port",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -66,7 +59,6 @@
     "type": "keyword",
     "source": "EventDetail/*/Resource/HTTPMethod",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -74,15 +66,14 @@
     "type": "long",
     "source": "EventDetail/*/Resource/InboundSize",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
     "name": "event.outcome",
     "type": "keyword",
     "source": "EventDetail/*/Outcome/Success",
+    "value": "if (. = 'false') then 'failure' else 'success'",
     "description": "",
-    "transform": "outcome",
     "multiple": false
    },
    {
@@ -90,7 +81,6 @@
     "type": "keyword",
     "source": "EventDetail/Data[@Name='ticket']/@Value",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -98,7 +88,6 @@
     "type": "long",
     "source": "EventDetail/Data[@Name=\"port\"]/@Value",
     "description": "",
-    "transform": null,
     "multiple": true
    },
    {
@@ -106,7 +95,6 @@
     "type": "text",
     "source": "EventDetail/Description",
     "description": "",
-    "transform": null,
     "multiple": false
    }
   ],

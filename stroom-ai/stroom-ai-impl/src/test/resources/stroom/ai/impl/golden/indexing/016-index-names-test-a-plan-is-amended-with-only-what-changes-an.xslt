@@ -1,5 +1,5 @@
 <?xml version="1.1" encoding="UTF-8"?>
-<xsl:stylesheet xmlns="http://www.w3.org/2005/xpath-functions" xmlns:stroom="stroom" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xpath-default-namespace="event-logging:3" version="3.0">
+<xsl:stylesheet xmlns="http://www.w3.org/2005/xpath-functions" xmlns:stroom="stroom" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:plan="urn:stroom:index-plan" xmlns:xs="http://www.w3.org/2001/XMLSchema" xpath-default-namespace="event-logging:3" exclude-result-prefixes="plan xs" version="3.0">
   <xsl:template match="/Events">
     <array xsi:schemaLocation="http://www.w3.org/2005/xpath-functions file://xpath-functions.xsd">
       <xsl:apply-templates select="Event"/>
@@ -106,9 +106,9 @@
             <xsl:value-of select="$event_action"/>
           </string>
         </xsl:if>
-        <xsl:if test="$event_outcome">
+        <xsl:if test="($event_outcome)[exists(plan:value-event.outcome(.))]">
           <string key="outcome">
-            <xsl:value-of select="$event_outcome ! (if (. = 'false') then 'failure' else 'success')"/>
+            <xsl:value-of select="($event_outcome) ! plan:value-event.outcome(.)"/>
           </string>
         </xsl:if>
       </map>
@@ -185,4 +185,10 @@
       </map>
     </xsl:if>
   </xsl:template>
+  <!-- event.outcome: the value written from each value of EventDetail/*/Outcome/Success: if (. = 'false') then
+       'failure' else 'success' -->
+  <xsl:function name="plan:value-event.outcome" as="item()*" visibility="public">
+    <xsl:param name="value" as="item()"/>
+    <xsl:sequence select="($value ! (if (. = 'false') then 'failure' else 'success'))[string(.)]"/>
+  </xsl:function>
 </xsl:stylesheet>

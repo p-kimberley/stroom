@@ -16,7 +16,7 @@
 
 package stroom.ai.impl.tools.indexing;
 
-import stroom.ai.impl.tools.validation.LockedSaxon;
+import stroom.ai.impl.tools.validation.XsltExpressions;
 import stroom.util.shared.NullSafe;
 
 import net.sf.saxon.s9api.SaxonApiException;
@@ -29,17 +29,21 @@ import net.sf.saxon.s9api.XdmValue;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Matcher;
 
 /// The values an index plan's indexing XSLT writes for each event, read from the Events themselves by each field's
 /// source path, as [ElasticDocument] and [IndexingXslt] write them: the events `drop_when` drops left out, the
-/// stand-ins left out (or written as null) passed over, each field's transform applied, a field of one value
+/// stand-ins left out (or written as null) passed over, each field's value expression evaluated as the XSLT
+/// evaluates it (the same function, compiled by [XsltExpressions]), a field of one value
 /// written as all its source's values joined by a space (as `xsl:value-of` writes them), and a field of several
-/// values as each (once each, for a union of paths). So verify_index can count what a search of the index must find
+/// values as each (once each, for a union of paths). The index name's variables are evaluated the same way
+/// ([#indexNames()]). So verify_index can count what a search of the index must find
 /// without asking the index (an agent taking "every expected count from the index itself" would verify the index
 /// against itself).
 ///
@@ -53,6 +57,8 @@ public final class PlannedValues {
     private final int dropped;
     private final String unreadable;
     private final Map<String, XPathExecutable> compiled = new HashMap<>();
+    private final Map<String, XsltExpressions.Compiled> functionsByNamespace = new HashMap<>();
+    private PlanExpressions expressions;
 
     private PlannedValues(final FieldPlan plan,
                           final List<XdmNode> events,
@@ -170,24 +176,125 @@ public final class PlannedValues {
                 : List.of();
         final List<List<String>> out = new ArrayList<>();
         for (final XdmNode event : events) {
+            final List<String> raw = new ArrayList<>();
             final List<String> values = new ArrayList<>();
             try {
-                final XPathSelector selector = executable(compiled, namespace(event), field.get().source()).load();
-                selector.setContextItem(event);
-                final XdmValue found = selector.evaluate();
-                for (final XdmItem item : found) {
+                for (final XdmItem item : selected(field.get(), event)) {
                     final String value = item.getStringValue();
                     if (!leftOut.contains(normalised(value))) {
-                        values.add(value);
+                        raw.add(value);
+                        values.addAll(field.get().hasExpression()
+                                ? evaluated(field.get().expression(), event, item)
+                                : List.of(value));
                     }
                 }
             } catch (final SaxonApiException e) {
                 return Written.unknown("its source " + field.get().source() + " can't be read (" + e.getMessage()
                                        + ")");
+            } catch (final XsltExpressions.Failure e) {
+                return Written.unknown("its value " + field.get().expression() + " fails (" + e.getMessage() + ")");
             }
-            out.add(asWritten(field.get(), values, asNull));
+            out.add(asWritten(field.get(), raw, values, asNull));
         }
         return new Written(field.get().source(), out, null);
+    }
+
+    /// The index each indexed event's document goes to: the index name with each variable its value for the event,
+    /// evaluated as the indexing XSLT evaluates it.
+    ///
+    /// @return Each index name with the events going to it, in the order first met; the index name alone (with
+    /// every event) without variables.
+    /// @throws XsltExpressions.Failure if a variable's expression fails on an event.
+    public Map<String, Integer> indexNames() throws XsltExpressions.Failure {
+        final Map<String, Integer> out = new LinkedHashMap<>();
+        for (final XdmNode event : events) {
+            final Map<String, String> values = new LinkedHashMap<>();
+            for (final IndexVariable variable : plan.indexVariables()) {
+                final List<String> given = functions(namespace(event))
+                        .evaluate(expressions().definition(variable).name(), event);
+                values.put(variable.name(), given.isEmpty()
+                        ? variable.otherwise()
+                        : given.getFirst());
+            }
+            final String name = IndexNamePatterns.VARIABLE.matcher(plan.indexName()).replaceAll(match ->
+                    Matcher.quoteReplacement(values.getOrDefault(match.group(1), match.group())));
+            out.merge(name, 1, Integer::sum);
+        }
+        return out;
+    }
+
+    /// What each field with a value expression writes over the indexed events, as a draft shows it: how many events
+    /// it writes a value for, the first distinct values, and how many of its values are the source's own unchanged
+    /// (a replace() whose pattern didn't match gives its input back).
+    ///
+    /// @param most The most distinct values to give of each.
+    /// @return One per field with a value expression (an item of objects by its full name), in the plan's order.
+    /// @throws XsltExpressions.Failure if an expression fails on an event's value.
+    public List<Sampled> expressionSamples(final int most) throws XsltExpressions.Failure {
+        final List<Sampled> out = new ArrayList<>();
+        for (final PlannedField field : plan.leafFields()) {
+            if (!field.hasExpression() || field.source().startsWith("@")) {
+                continue;
+            }
+            int withValue = 0;
+            int unchanged = 0;
+            int given = 0;
+            final Set<String> distinct = new LinkedHashSet<>();
+            for (final XdmNode event : events) {
+                boolean any = false;
+                try {
+                    for (final XdmItem item : selected(field, event)) {
+                        final List<String> values = evaluated(field.expression(), event, item);
+                        for (final String value : values) {
+                            any = true;
+                            given++;
+                            if (value.equals(item.getStringValue())) {
+                                unchanged++;
+                            }
+                            if (distinct.size() < most) {
+                                distinct.add(value);
+                            }
+                        }
+                    }
+                } catch (final SaxonApiException e) {
+                    // The source compiled when the plan was read; a source that can't be read gives nothing here.
+                    break;
+                }
+                if (any) {
+                    withValue++;
+                }
+            }
+            out.add(new Sampled(field.name(), field.source(), field.expression(), withValue, events.size(), given,
+                    unchanged, List.copyOf(distinct)));
+        }
+        return out;
+    }
+
+    // The nodes (or values) a field's source selects in an event.
+    private XdmValue selected(final PlannedField field, final XdmNode event) throws SaxonApiException {
+        final XPathSelector selector = executable(compiled, namespace(event), field.source()).load();
+        selector.setContextItem(event);
+        return selector.evaluate();
+    }
+
+    // The values a value expression gives from one value of its field's source.
+    private List<String> evaluated(final String expression,
+                                   final XdmNode event,
+                                   final XdmItem value) throws XsltExpressions.Failure {
+        return functions(namespace(event)).evaluate(expressions().definition(expression).name(), value);
+    }
+
+    private PlanExpressions expressions() {
+        if (expressions == null) {
+            expressions = PlanExpressions.of(plan);
+        }
+        return expressions;
+    }
+
+    // The plan's functions compiled for Events in a namespace, once.
+    private XsltExpressions.Compiled functions(final String namespace) {
+        return functionsByNamespace.computeIfAbsent(namespace, ns ->
+                XsltExpressions.compile(ns, expressions().definitions()));
     }
 
     /// @param field A constant field.
@@ -196,23 +303,21 @@ public final class PlannedValues {
         return "the constant '" + field.constant() + "', in every document";
     }
 
-    // The values the XSLT writes from those the source selects.
+    // The values the XSLT writes from those the source selects (raw), as its value expression gives them (values).
     private static List<String> asWritten(final PlannedField field,
+                                          final List<String> raw,
                                           final List<String> values,
                                           final List<String> asNull) {
-        if (values.isEmpty()) {
+        if (raw.isEmpty()) {
             return List.of();
         }
-        final List<String> transformed = values.stream()
-                .map(value -> PlannedField.written(field.transform(), value))
-                .filter(Objects::nonNull)
-                .toList();
+        final List<String> transformed = values;
         if (transformed.isEmpty()) {
             return List.of();
         }
         if (!field.multiple()) {
             // A stand-in the user chose to write as null: the field is null, holding no value.
-            if (asNull.contains(normalised(values.getFirst()))) {
+            if (asNull.contains(normalised(raw.getFirst()))) {
                 return List.of();
             }
             return List.of(String.join(" ", transformed));
@@ -259,7 +364,7 @@ public final class PlannedValues {
         final String key = namespace + "\n" + expression;
         XPathExecutable executable = cache.get(key);
         if (executable == null) {
-            executable = LockedSaxon.xpath(namespace).compile(expression);
+            executable = XsltExpressions.xpath(namespace).compile(expression);
             cache.put(key, executable);
         }
         return executable;
@@ -269,7 +374,7 @@ public final class PlannedValues {
     private static List<XdmNode> events(final String record) {
         final XdmNode document;
         try {
-            document = LockedSaxon.parse(record);
+            document = XsltExpressions.parse(record);
         } catch (final SaxonApiException e) {
             return List.of();
         }
@@ -307,6 +412,27 @@ public final class PlannedValues {
 
     // --------------------------------------------------------------------------------
 
+
+    /// What a field's value expression writes over the indexed events.
+    ///
+    /// @param field      The field's name (an item of objects by its full name).
+    /// @param source     Its source.
+    /// @param expression Its value expression.
+    /// @param withValue  The events it writes a value for.
+    /// @param events     The events indexed.
+    /// @param values     The values it writes, in all.
+    /// @param unchanged  Those of them that are the source's own value unchanged.
+    /// @param examples   Its first distinct values.
+    public record Sampled(String field,
+                          String source,
+                          String expression,
+                          int withValue,
+                          int events,
+                          int values,
+                          int unchanged,
+                          List<String> examples) {
+
+    }
 
     /// A field's values, event by event, as the XSLT writes them.
     ///

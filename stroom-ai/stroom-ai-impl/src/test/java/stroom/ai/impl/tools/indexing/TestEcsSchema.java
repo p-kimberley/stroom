@@ -198,7 +198,7 @@ class TestEcsSchema {
                         .name("event.outcome")
                         .type("keyword")
                         .source("EventDetail/*/Outcome/Success")
-                        .transform("outcome")
+                        .expression(PlannedField.OUTCOME)
                         .build()))
                 .withConvention("ecs", List.of());
         assertThat(plan.conventionProblems(ECS)).isEmpty();

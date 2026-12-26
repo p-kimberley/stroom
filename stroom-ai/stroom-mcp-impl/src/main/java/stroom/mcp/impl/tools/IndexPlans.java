@@ -649,6 +649,10 @@ class IndexPlans {
         return reply;
     }
 
+    /// The key of a draft's result holding Markdown shown below the plan's table (what its expressions give over the
+    /// sample), not given to the agent on its own.
+    static final String SHOWN_WITH_TABLE = "shown_with_table";
+
     /// A drafted or amended plan's result as the user is to see it: `status: needs_showing` and a `table` of its fields
     /// (name, type and source path), which Stroom AI's chat shows the user itself, before the agent asks them to agree
     /// to anything built from it (otherwise the agent can ask the user to approve an index of fields it has never shown
@@ -772,8 +776,13 @@ class IndexPlans {
                                                  final boolean whole) {
         final Map<String, Object> shown = new LinkedHashMap<>();
         shown.put(STATUS, NEEDS_SHOWING);
-        shown.put(TABLE, table);
+        // What the plan's expressions give over the sample, shown below its fields.
+        final Object below = result.get(SHOWN_WITH_TABLE);
+        shown.put(TABLE, below instanceof final String text && !text.isEmpty()
+                ? table + "\n\n" + text
+                : table);
         shown.putAll(result);
+        shown.remove(SHOWN_WITH_TABLE);
         final String what = whole
                 ? "the plan's fields (table)"
                 : "what the change did to the plan's fields (table: the rows it added or changed, and those it "

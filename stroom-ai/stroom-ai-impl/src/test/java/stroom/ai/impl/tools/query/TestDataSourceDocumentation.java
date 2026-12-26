@@ -110,12 +110,12 @@ class TestDataSourceDocumentation {
     @Test
     void aSourceThatIsMoreThanThePathIsNeverGuessedFrom() {
         plan(List.of(
-                // A union, a stream id, a predicate, a transform, a constant and an array of objects.
+                // A union, a stream id, a predicate, a value expression, a constant and an array of objects.
                 field("either", "EventSource/User/Id | EventDetail/Authenticate/User/Id"),
                 field("stream", "@StreamId"),
                 field("first", "EventSource/User[1]/Id"),
-                Map.of("name", "outcome", "type", "keyword", "source", "EventSource/User/Id", "transform",
-                        "outcome"),
+                Map.of("name", "outcome", "type", "keyword", "source", "EventSource/User/Id", "value",
+                        "lower-case(.)"),
                 Map.of("name", "org", "type", "constant", "value", "Example"),
                 Map.of("name", "users", "type", "object", "source", "EventSource/User", "items",
                         List.of(field("login", "Id"))),

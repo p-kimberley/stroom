@@ -10,7 +10,6 @@
     "type": "id",
     "source": "@StreamId",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -18,7 +17,6 @@
     "type": "id",
     "source": "@EventId",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -26,7 +24,6 @@
     "type": "date",
     "source": "EventTime/TimeCreated",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -34,7 +31,6 @@
     "type": "keyword",
     "source": "EventSource/User/Id",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -42,7 +38,6 @@
     "type": "boolean",
     "source": "EventDetail/Authenticate/Outcome/Success",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -50,7 +45,6 @@
     "type": "ip",
     "source": "EventSource/Client/IPAddress",
     "description": "",
-    "transform": null,
     "multiple": false
    }
   ],

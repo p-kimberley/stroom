@@ -82,7 +82,7 @@ class TestFieldPlan {
                     .name("event.outcome")
                     .type("keyword")
                     .source("EventDetail/*/Outcome/Success")
-                    .transform("outcome")
+                    .expression(PlannedField.OUTCOME)
                     .build());
     private static final String STYLED_EVENTS = """
             <Events xmlns="event-logging:3"><Event StreamId="7" EventId="1">

@@ -20,6 +20,7 @@ import stroom.ai.impl.tools.JsonValues;
 import stroom.ai.impl.tools.generation.SharedTemplate;
 import stroom.ai.impl.tools.generation.StyledXslt;
 import stroom.ai.impl.tools.indexing.IndexingXslt.Part;
+import stroom.util.shared.NullSafe;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -54,6 +55,7 @@ final class ElasticDocument {
 
     private final FieldPlan plan;
     private final Set<String> taken;
+    private final PlanExpressions functions;
     // For a field by name, what its value is compared with for the stand-ins for none the user chose to write as
     // null (IndexingXslt#AS_NULL); null where none applies.
     private final Function<String, String> asNull;
@@ -64,14 +66,23 @@ final class ElasticDocument {
 
     /// Works out the document's lines.
     ///
-    /// @param plan  An Elasticsearch plan.
-    /// @param taken The names in use in the stylesheet; the modes made are added.
-    ElasticDocument(final FieldPlan plan, final Set<String> taken) {
+    /// @param plan      An Elasticsearch plan.
+    /// @param taken     The names in use in the stylesheet; the modes made are added.
+    /// @param functions The plan's expressions, as the indexing XSLT's functions.
+    ElasticDocument(final FieldPlan plan, final Set<String> taken, final PlanExpressions functions) {
         this.plan = plan;
         this.taken = taken;
+        this.functions = functions;
         this.asNull = name -> IndexingXslt.standInTest(plan, Discovery.NULL, IndexingXslt.AS_NULL, name);
         final Map<String, Object> tree = tree();
         count(tree, null);
+        if (!plan.indexVariables().isEmpty()) {
+            // The index name's variables first, at the document's root, where the indexing filter reads them.
+            parts.add(new Part("", false, plan.indexVariables().stream()
+                    .map(variable -> "      <string key=\"" + variable.name() + "\"><xsl:value-of select=\""
+                                     + FieldPlans.quoted(functions.variable(variable)) + "\" /></string>")
+                    .toList()));
+        }
         for (final Map.Entry<String, Object> entry : tree.entrySet()) {
             final Map<String, Object> one = new LinkedHashMap<>();
             one.put(entry.getKey(), entry.getValue());
@@ -222,7 +233,8 @@ final class ElasticDocument {
                         shape(value, inner)));
             } else {
                 final PlannedField field = (PlannedField) entry.getValue();
-                out.add(List.of(entry.getKey(), field.type(), relative(field.source(), base)));
+                out.add(List.of(entry.getKey(), field.type(), relative(field.source(), base),
+                        NullSafe.string(field.expression())));
             }
         }
         return out;
@@ -281,7 +293,7 @@ final class ElasticDocument {
                 final String at = relativeToBase && entry.getValue() instanceof final PlannedField field
                         ? relative(field.source(), base)
                         : null;
-                out.add(leaf(entry.getValue(), key, indent, at, asNull));
+                out.add(leaf(entry.getValue(), key, indent, at, asNull, functions));
                 continue;
             }
             final Map<String, Object> value = (Map<String, Object>) entry.getValue();
@@ -333,13 +345,14 @@ final class ElasticDocument {
                                final String key,
                                final String indent,
                                final String source,
-                               final Function<String, String> asNull) {
+                               final Function<String, String> asNull,
+                               final PlanExpressions functions) {
         if (item instanceof final SharedTemplate use) {
             return IndexingXslt.call(use, indent);
         }
         final PlannedField field = (PlannedField) item;
         if (field.isObjects()) {
-            return objects(field, key, indent, source, asNull);
+            return objects(field, key, indent, source, asNull, functions);
         }
         if (field.isDynamic()) {
             return dynamic(field, key, indent, source);
@@ -349,9 +362,9 @@ final class ElasticDocument {
                 ? source
                 : field.source();
         final String single = "<" + element + " key=\"" + key + "\"><xsl:value-of select=\""
-                              + FieldPlans.quoted(field.value(at)) + "\" /></" + element + ">";
-        // Where the field writes a value: where its source is, and its transform gives one.
-        final String present = FieldPlans.quoted(field.selected(at));
+                              + FieldPlans.quoted(field.value(at, functions)) + "\" /></" + element + ">";
+        // Where the field writes a value: where its source is, and its value expression gives one.
+        final String present = FieldPlans.quoted(field.selected(at, functions));
         final String nullTest = asNull.apply(field.name());
         if (!field.multiple() && nullTest != null) {
             return indent + "<xsl:choose><xsl:when test=\"" + FieldPlans.quoted(at) + "[normalize-space(.) = "
@@ -364,17 +377,29 @@ final class ElasticDocument {
         // Several values (repeated Data elements, say) as an array of them. With value-of over them all, two
         // ports would come out as the one number "80 443", two tags as the string "a b". A
         // union's values each once: the same user named as actor and as the one authenticated is one value.
-        final String each = FieldPlans.branches(at).size() > 1
+        final boolean union = FieldPlans.branches(at).size() > 1;
+        if (field.hasExpression()) {
+            // Each value the expression gives a value of its own (a union's each once), whichever node gave it.
+            final String values = FieldPlans.quoted(union
+                    ? "distinct-values(" + field.value(at, functions) + ")"
+                    : field.value(at, functions));
+            return indent + "<xsl:choose><xsl:when test=\"count(" + values + ") gt 1\"><array key=\"" + key
+                   + "\"><xsl:for-each select=\"" + values + "\"><" + element + "><xsl:value-of select=\".\" /></"
+                   + element + "></xsl:for-each></array></xsl:when><xsl:when test=\"exists(" + values + ")\"><"
+                   + element + " key=\"" + key + "\"><xsl:value-of select=\"" + values + "\" /></" + element
+                   + "></xsl:when></xsl:choose>";
+        }
+        final String each = union
                 ? "distinct-values(" + at + ")"
                 : at;
-        final String written = FieldPlans.quoted(field.selected(each));
+        final String written = FieldPlans.quoted(each);
         return indent + "<xsl:choose><xsl:when test=\"count(" + written + ") gt 1\"><array key=\""
                + key + "\"><xsl:for-each select=\"" + written + "\"><" + element
-               + "><xsl:value-of select=\"" + FieldPlans.quoted(field.value(".")) + "\" /></" + element
+               + "><xsl:value-of select=\".\" /></" + element
                + "></xsl:for-each></array></xsl:when><xsl:when test=\"" + present + "\">"
                + (each.equals(at)
                 ? single
-                : "<" + element + " key=\"" + key + "\"><xsl:value-of select=\"" + FieldPlans.quoted(field.value(each))
+                : "<" + element + " key=\"" + key + "\"><xsl:value-of select=\"" + FieldPlans.quoted(each)
                   + "\" /></" + element + ">")
                + "</xsl:when></xsl:choose>";
     }
@@ -387,7 +412,8 @@ final class ElasticDocument {
                                   final String key,
                                   final String indent,
                                   final String source,
-                                  final Function<String, String> asNull) {
+                                  final Function<String, String> asNull,
+                                  final PlanExpressions functions) {
         final String at = JsonValues.truthy(source)
                 ? source
                 : field.source();
@@ -404,7 +430,7 @@ final class ElasticDocument {
         lines.add(indent + "      <map>");
         for (final PlannedField item : field.items()) {
             lines.add(leaf(item, item.name(), indent + "        ", item.source(),
-                    name -> asNull.apply(field.name() + "." + name)));
+                    name -> asNull.apply(field.name() + "." + name), functions));
         }
         lines.add(indent + "      </map>");
         lines.add(indent + (JsonValues.truthy(field.distinctBy())
@@ -453,9 +479,8 @@ final class ElasticDocument {
             return body;
         }
         final Object only = node.values().iterator().next();
-        // A field written only where its transform gives a value (hex_to_long) keeps its own test.
-        final boolean guarded = only instanceof final PlannedField field
-                                && !field.selected(field.source()).equals(field.source());
+        // A field written only where its value expression gives a value keeps its own test.
+        final boolean guarded = only instanceof final PlannedField field && field.hasExpression();
         if (!(only instanceof Map) && !guarded) {
             return List.of(SINGLE.matcher(body.getFirst()).replaceAll("$1"));
         }

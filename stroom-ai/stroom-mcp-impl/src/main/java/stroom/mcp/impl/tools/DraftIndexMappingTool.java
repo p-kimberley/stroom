@@ -43,6 +43,7 @@ import stroom.ai.impl.tools.indexing.FieldPlan;
 import stroom.ai.impl.tools.indexing.FieldPlans;
 import stroom.ai.impl.tools.indexing.GroupedFields;
 import stroom.ai.impl.tools.indexing.IndexTemplates;
+import stroom.ai.impl.tools.indexing.IndexVariable;
 import stroom.ai.impl.tools.indexing.IndexingHelpers;
 import stroom.ai.impl.tools.indexing.NestedData;
 import stroom.ai.impl.tools.indexing.PlanSources;
@@ -96,6 +97,7 @@ class DraftIndexMappingTool extends AbstractBuiltInTool {
 
     static final String BACKEND_ARG = "backend";
     static final String INDEX_NAME_ARG = "index_name";
+    static final String INDEX_VARIABLES_ARG = "index_variables";
     static final String CONVENTION_ARG = "convention";
     static final String EVENTS_STREAM_IDS_ARG = "events_stream_ids";
     static final String EXTRA_FIELDS_ARG = "extra_fields";
@@ -121,17 +123,9 @@ class DraftIndexMappingTool extends AbstractBuiltInTool {
     private static final String CHANGES_PURPOSE = "your changes";
     // The inputs that shape a draft beyond its Events, backend and convention: given, a new index name is drafted
     // afresh, not carried over from the plan of another.
-    private static final List<String> DRAFT_INPUTS = List.of(EXTRA_FIELDS_ARG, DROP_WHEN_ARG, LIKE_INDEX_ARG,
-            EXAMPLE_TEMPLATE_ARG, COMPONENT_TEMPLATES_ARG, WITHOUT_COMPONENTS_ARG, SHARED_ARG, REPLACES_ARG,
-            CUSTOM_NAMESPACES_ARG);
-    /// What a constant field is, as the arguments taking fields say it: only on the user's request.
-    static final String CONSTANT_FIELD = "Only when the user asks for one: a field holding the same value in every "
-                                         + "document, {\"name\": ..., \"type\": \"constant\", \"value\": ...} "
-                                         + "with no source (Elasticsearch maps it constant_keyword, Lucene indexes "
-                                         + "it as a keyword written in every document).";
-    // How a field takes a hexadecimal value as its number, said where fields are given.
-    static final String HEX_FIELD = "A field of hexadecimal values (0x17a8) as numbers: type long, \"transform\": \""
-                                    + PlannedField.HEX_TO_LONG + "\".";
+    private static final List<String> DRAFT_INPUTS = List.of(EXTRA_FIELDS_ARG, DROP_WHEN_ARG, INDEX_VARIABLES_ARG,
+            LIKE_INDEX_ARG, EXAMPLE_TEMPLATE_ARG, COMPONENT_TEMPLATES_ARG, WITHOUT_COMPONENTS_ARG, SHARED_ARG,
+            REPLACES_ARG, CUSTOM_NAMESPACES_ARG);
 
     // At most this many fields of an action's own are planned by default.
     private static final int ACTION_FIELDS = 20;
@@ -243,7 +237,8 @@ class DraftIndexMappingTool extends AbstractBuiltInTool {
                 .parameters(ObjectSchema.builder()
                         .addEnumProperty(BACKEND_ARG, FieldPlans.BACKENDS, "From the chosen indexing template "
                                                                           + "(find_pipeline_templates).")
-                        .addStringProperty(INDEX_NAME_ARG, "Lucene index doc name, or ES index / data stream name.")
+                        .addStringProperty(INDEX_NAME_ARG, IndexPlanArgs.INDEX_NAME)
+                        .addProperty(INDEX_VARIABLES_ARG, objects(IndexPlanArgs.VARIABLES))
                         .addStringProperty(CONVENTION_ARG, "Convention profile the user chose "
                                                            + "(get_field_conventions); none for a discovery index.")
                         .addProperty(EVENTS_STREAM_IDS_ARG, streamIdsSchema("Events streams from stage 1, to see "
@@ -254,8 +249,9 @@ class DraftIndexMappingTool extends AbstractBuiltInTool {
                         .addProperty(EXTRA_FIELDS_ARG, objects("Fields the user asked for beyond the convention's map "
                                                                + "(ECS: one of the source's own under its custom "
                                                                + "namespace). To add one to a plan already drafted: "
-                                                               + "changes=, not a new draft. " + CONSTANT_FIELD + " "
-                                                               + HEX_FIELD))
+                                                               + "changes=, not a new draft. "
+                                                               + IndexPlanArgs.CONSTANT_FIELD + " "
+                                                               + IndexPlanArgs.VALUE_FIELD))
                         .addProperty(DROP_WHEN_ARG, stringArraySchema("XPath tests on an Event for events the user "
                                                                       + "wants kept out of the index, e.g. "
                                                                       + "\"EventDetail/TypeId = 'Heartbeat'\"; any "
@@ -321,8 +317,9 @@ class DraftIndexMappingTool extends AbstractBuiltInTool {
                                              + "with that pipeline's indexing XSLT): only what changes. fields: each "
                                              + "replaces the field of that name whole, or is added; {\"name\": ..., "
                                              + "\"remove\": true} removes one; any other key (drop_when, "
-                                             + "custom_namespaces...) replaces it. events_stream_ids, if given, "
-                                             + "re-checks unmapped paths. " + CONSTANT_FIELD)
+                                             + "index_variables, custom_namespaces...) replaces it. "
+                                             + "events_stream_ids, if given, re-checks unmapped paths. "
+                                             + IndexPlanArgs.CONSTANT_FIELD + " " + IndexPlanArgs.VALUE_FIELD)
                                 .build())
                         .addStringProperty(PIPELINE_UUID_ARG, "With changes: the indexing pipeline whose kept plan to "
                                                               + "amend, when it wasn't drafted in this session.")
@@ -388,6 +385,8 @@ class DraftIndexMappingTool extends AbstractBuiltInTool {
                && !ToolArgs.flag(call, CONFIRM_ARG)
                && ToolArgs.raw(call, CHANGES_ARG) == null
                && !drafted.containsKey(STATUS)
+               // What the plan's expressions give over the sample is shown with its table before its form.
+               && !drafted.containsKey(IndexPlans.SHOWN_WITH_TABLE)
                && drafted.get("plan") instanceof final Map<?, ?> plan
                && plan.get("discovery") == null
                && IndexPlans.agentFirst(drafted).isEmpty();
@@ -908,9 +907,9 @@ class DraftIndexMappingTool extends AbstractBuiltInTool {
                         .source(fallback == null
                                 ? path
                                 : FieldPlans.orElse(path, fallback))
-                        .transform(spec.get("transform") == null
+                        .expression(spec.get("value") == null
                                 ? null
-                                : String.valueOf(spec.get("transform")))
+                                : String.valueOf(spec.get("value")))
                         .build());
                 mapped.add(path);
             } else if (held) {
@@ -1004,6 +1003,8 @@ class DraftIndexMappingTool extends AbstractBuiltInTool {
                 ToolArgs.strings(call, DROP_WHEN_ARG), null, List.of(), shared, subobjects, convention,
                 "ecs".equals(convention) ? namespaces : List.of(), XsltStyle.DEFAULT, Map.of(),
                 eventsNamespace(events));
+        final List<IndexVariable> variables = IndexingArgs.indexVariables(call, INDEX_VARIABLES_ARG);
+        plan = IndexPlanArgs.withVariables(plan, variables);
         if ((pasted != null || draft.likeIndex != null) && FieldPlan.ELASTICSEARCH.equals(backend)) {
             keepExample(draft, indexName, streamIds.getFirst(), pasted, exampleNotes);
         }
@@ -1042,9 +1043,11 @@ class DraftIndexMappingTool extends AbstractBuiltInTool {
                                 withNames), share -> share > 0, false),
                         ToolArgs.strings(call, CUSTOM_NAMESPACES_ARG)));
         if (redrafted.isPresent()) {
-            plan = plans.withCardinality(redrafted.get().plan());
+            // The kept plan's variables stand unless others are given now.
+            plan = IndexPlanArgs.withVariables(plans.withCardinality(redrafted.get().plan()), variables);
         }
-        refuseRecipientsAsActor(plan, populated.keySet());
+        PlanSources.refuseRecipientsAsActor(plan, populated.keySet());
+        final PlanSampleValues.Sampled sampled = PlanSampleValues.read(streamReader, plan, streamIds);
         plans.keepProposal(build, fresh);
         final String replaces = stringArg(call, REPLACES_ARG);
         final Map<String, Object> replaced = replaces == null
@@ -1101,6 +1104,7 @@ class DraftIndexMappingTool extends AbstractBuiltInTool {
             warnings.addAll(standInWarnings);
             result.put("warnings", warnings);
         }
+        sampled.addTo(result);
         return result;
     }
 
@@ -1770,7 +1774,7 @@ class DraftIndexMappingTool extends AbstractBuiltInTool {
             plan = ExamplePlans.pairedWithExample(plan, ExamplePlans.changedNames(changes), example,
                     exampleNotes);
         }
-        refuseRecipientsAsActor(plan, NullSafe.map(memory.planPopulation(indexName)).keySet());
+        PlanSources.refuseRecipientsAsActor(plan, NullSafe.map(memory.planPopulation(indexName)).keySet());
         // The streams given, else those the plan was drafted from.
         final List<Long> planStreams = streamIds.isEmpty()
                 ? memory.planStreams(indexName)
@@ -1795,9 +1799,10 @@ class DraftIndexMappingTool extends AbstractBuiltInTool {
             memory.keepPlanPopulation(indexName, populated);
             memory.keepPlanStreams(indexName, streamIds);
         }
+        final FieldPlan amended = plans.withCardinality(plan);
+        final PlanSampleValues.Sampled sampled = PlanSampleValues.read(streamReader, amended, planStreams);
         final Map<String, Object> result = new LinkedHashMap<>();
         result.put("changed", applied.done());
-        final FieldPlan amended = plans.withCardinality(plan);
         result.putAll(plans.reply(amended, populated,
                 inputs.translationWrites(streamIds.isEmpty()
                         ? memory.planStreams(indexName)
@@ -1823,6 +1828,7 @@ class DraftIndexMappingTool extends AbstractBuiltInTool {
         if (!feedIndex.isEmpty()) {
             result.put("feed_index", feedIndex);
         }
+        sampled.addTo(result);
         return result;
     }
 
@@ -1886,19 +1892,6 @@ class DraftIndexMappingTool extends AbstractBuiltInTool {
     // --------------------------------------------------------------------------------
     // Helpers.
     // --------------------------------------------------------------------------------
-
-    // A plan feeding ECS's user who acted from a Send's recipients is refused (e.g. user.name and user.domain fed from
-    // the Send's Destination users), saying where they go instead.
-    private static void refuseRecipientsAsActor(final FieldPlan plan, final Set<String> populatedPaths) {
-        final List<String> found = PlanSources.recipientsAsActor(plan);
-        if (found.isEmpty()) {
-            return;
-        }
-        final boolean email = populatedPaths.stream().anyMatch(path -> path.contains("Send/Payload/Email"))
-                              || plan.leafFields().stream().anyMatch(field -> NullSafe.string(field.source())
-                .contains("Send/Payload/Email"));
-        throw new ToolRefusal(PlanSources.recipientsRefusal(found, email));
-    }
 
     // The values read of each Events path, from the Events' summary.
     private static Map<String, List<String>> valuesByPath(final Map<String, Object> events) {

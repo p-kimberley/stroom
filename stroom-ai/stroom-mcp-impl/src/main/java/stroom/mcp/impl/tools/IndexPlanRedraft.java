@@ -29,9 +29,9 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 /// An index plan drafted again once the translation mapping changed under it: from the build's latest plan, so the
-/// user's choices in it stand (custom namespaces, the names, types and transforms of its fields, the fields they left
-/// out, drop_when, stand-ins), with the fields the new mapping writes that it has none for added from the fresh draft
-/// and those whose source the mapping no longer writes removed.
+/// user's choices in it stand (custom namespaces, the names, types and value expressions of its fields, the fields
+/// they left out, drop_when, stand-ins), with the fields the new mapping writes that it has none for added from the
+/// fresh draft and those whose source the mapping no longer writes removed.
 ///
 /// Custom namespaces given with the call are the user's choice now and stand over the latest plan's: a field the
 /// latest plan names under a namespace they replace is renamed under the first one given (`netscaler.x` to
@@ -118,7 +118,7 @@ final class IndexPlanRedraft {
         for (final String old : replaced) {
             if (field.name().startsWith(old + ".")) {
                 return new PlannedField(given + field.name().substring(old.length()), field.type(), field.source(),
-                        field.description(), field.transform(), field.multiple(), field.items(), field.distinctBy(),
+                        field.description(), field.expression(), field.multiple(), field.items(), field.distinctBy(),
                         field.constant());
             }
         }
@@ -172,7 +172,7 @@ final class IndexPlanRedraft {
         Map<String, Object> said() {
             final Map<String, Object> out = new LinkedHashMap<>();
             out.put("note", "Drafted again from the build's latest plan for the index, as the translation mapping "
-                            + "changed since: its fields, names, types, transforms and drops stand; only these "
+                            + "changed since: its fields, names, types, value expressions and drops stand; only these "
                             + "changed.");
             out.put("added", added);
             out.put("removed", removed);

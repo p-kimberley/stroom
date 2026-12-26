@@ -10,7 +10,6 @@
     "type": "id",
     "source": "@StreamId",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -18,7 +17,6 @@
     "type": "date",
     "source": "EventTime/TimeCreated",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -26,7 +24,6 @@
     "type": "keyword",
     "source": "EventSource/Device/HostName",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -34,7 +31,6 @@
     "type": "ip",
     "source": "EventDetail/Network/*/Source/Device/IPAddress",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -42,7 +38,6 @@
     "type": "long",
     "source": "EventDetail/Network/*/Source/Port",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -50,7 +45,6 @@
     "type": "ip",
     "source": "EventDetail/Network/*/Destination/Device/IPAddress",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -58,7 +52,6 @@
     "type": "keyword",
     "source": "EventSource/User/Id",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -66,7 +59,6 @@
     "type": "keyword",
     "source": "EventDetail/TypeId",
     "description": "",
-    "transform": null,
     "multiple": false
    },
    {
@@ -74,7 +66,6 @@
     "type": "keyword",
     "source": "EventDetail/*/Action",
     "description": "",
-    "transform": null,
     "multiple": false
    }
   ],

@@ -362,6 +362,22 @@ class TestDraftIndexMappingTool {
     }
 
     @Test
+    void followingEcsTheUrlAnActionTakesSomethingFromIsUrlOriginalButADestinationsIsNot() {
+        // A download (an Import of what a URL holds) names its URL one level deeper than a View's: url.original, not
+        // a field of the source's own namespace. A copy's destination URL is left out, so its two URLs never share
+        // one field.
+        world.populated(ordered("EventTime/TimeCreated", 100, "EventDetail/Import/Source/Resource/URL", 40,
+                "EventDetail/Copy/Destination/Resource/URL", 20), Map.of());
+
+        final Map<String, String> names = names(draft("ecs-downloads-v1", Map.of("convention", "ecs",
+                "without_example", true), agreeing()));
+
+        assertThat(names).containsEntry("EventDetail/*/Source/Resource/URL", "url.original");
+        assertThat(names.entrySet()).noneMatch(entry -> entry.getKey().contains("Destination/Resource/URL")
+                                                        && "url.original".equals(entry.getValue()));
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void followingEcsEventActionIsTheTypeIdOfEventsWhoseActionHasNoActionElement() {
         // View, Send, Create and Move have no Action, so event.action would never be written, Elasticsearch would

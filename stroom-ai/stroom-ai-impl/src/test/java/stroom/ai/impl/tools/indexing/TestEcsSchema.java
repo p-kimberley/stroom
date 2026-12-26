@@ -92,7 +92,7 @@ class TestEcsSchema {
         actions.put("Network/*", List.of("Permit", "Deny", "Connect"));
         actions.put("Alert/*", List.of("Network", "IDS"));
         actions.put("EventDetail/*", List.of("Authenticate", "Process", "View", "Create", "Delete", "Alert",
-                "Network"));
+                "Network", "Import", "Copy"));
         fieldMap.forEach((path, spec) -> {
             final String name = (String) spec.get("name");
             assertThat(ECS.field(name)).as(path).isNotNull();

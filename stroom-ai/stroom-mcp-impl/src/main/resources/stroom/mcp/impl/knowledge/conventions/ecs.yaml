@@ -163,6 +163,9 @@ field_map:
   # A web request (a Resource the action is on: View, Create, Authorise...). ECS has no field for a page's title, nor a
   # side-free one for Inbound/OutboundSize: those are left out.
   EventDetail/*/Resource/URL: {name: url.original, type: keyword}
+  # The source of an action that moves or takes something in (Import, Copy, Move...), e.g. the URL a download reads:
+  # a destination's URL is left to the source's own namespace, so a copy's two URLs never share one field.
+  EventDetail/*/Source/Resource/URL: {name: url.original, type: keyword}
   EventDetail/*/Resource/Referrer: {name: http.request.referrer, type: keyword}
   EventDetail/*/Resource/UserAgent: {name: user_agent.original, type: keyword}
   EventDetail/*/Resource/HTTPMethod: {name: http.request.method, type: keyword}

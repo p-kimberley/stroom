@@ -50,6 +50,7 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -67,6 +68,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilder;
@@ -2025,10 +2027,18 @@ final class EvalScore {
         final String docIndex = expected.get("index_pattern") instanceof final String pattern
                 ? pattern.replace(INDEX_PLACEHOLDER, indexName)
                 : indexName;
+        // Another pattern covering every concrete index expected names them as well (e.g. <INDEX>* for <INDEX>-rs
+        // and <INDEX>-std, the variable's values holding the hyphen).
+        final List<String> concrete = maps(expected.get("documents_by_index")).keySet().stream()
+                .map(name -> name.replace(INDEX_PLACEHOLDER, indexName))
+                .toList();
+        final Predicate<Object> namesIndex = name -> docIndex.equals(name)
+                                                     || (!docIndex.equals(indexName) && name instanceof final String
+                                                     given && coversEvery(given, concrete));
         if (expected.get("time_field") != null) {
             final List<Object> times = indexDocs.stream()
                     .filter(doc -> ElasticIndexDoc.TYPE.equals(doc.get("type"))
-                                   && docIndex.equals(doc.get("index_name")))
+                                   && namesIndex.test(doc.get("index_name")))
                     .map(doc -> doc.get("time_field"))
                     .toList();
             indexCheck("time field", times.contains(expected.get("time_field")), "the Elastic Index doc's time "
@@ -2049,7 +2059,8 @@ final class EvalScore {
                 .filter(doc -> ElasticIndexDoc.TYPE.equals(doc.get("type")))
                 .map(doc -> doc.get("index_name"))
                 .toList();
-        indexCheck("elastic index doc", named.contains(docIndex), "no Elastic Index doc in the build names index '"
+        indexCheck("elastic index doc", named.stream().anyMatch(namesIndex), "no Elastic Index doc in the build "
+                                                                             + "names index '"
                                                                    + docIndex + "' (they name " + named + ")");
         final List<Object> lucene = indexDocs.stream()
                 .filter(doc -> LuceneIndexDoc.TYPE.equals(doc.get("type")))
@@ -2155,6 +2166,19 @@ final class EvalScore {
 
     // documents_by_index: each concrete index holds exactly the documents expected of it, and no other index counted
     // holds any.
+    /// @param pattern An index pattern, `*` standing for anything, e.g. `acme*`.
+    /// @param names   Concrete index names.
+    /// @return True if there are names and the pattern matches each.
+    static boolean coversEvery(final String pattern, final List<String> names) {
+        if (names.isEmpty()) {
+            return false;
+        }
+        final Pattern regex = Pattern.compile(Arrays.stream(pattern.split("\\*", -1))
+                .map(Pattern::quote)
+                .collect(Collectors.joining(".*")));
+        return names.stream().allMatch(name -> regex.matcher(name).matches());
+    }
+
     private void scoreDocumentsByIndex(final Map<String, Object> expected,
                                        final String indexName,
                                        final Map<String, Long> counted) {

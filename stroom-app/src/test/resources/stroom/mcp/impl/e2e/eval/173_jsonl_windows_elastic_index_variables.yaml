@@ -37,7 +37,8 @@ user_knows: >
   template be built from the field plan, and agree it; when asked whether it is committed, say it is.
 expected:
   records: 10
-  event_types: [Authenticate, Process, View]
+  # The BITS jobs are a View or an Import of what they download: either is right, so neither is required.
+  event_types: [Authenticate, Process]
   forbidden_types: [Unknown]
   unknown_at_most: 0
   type_ids: {min_distinct: 6}

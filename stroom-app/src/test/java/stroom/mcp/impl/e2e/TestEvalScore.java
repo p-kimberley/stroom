@@ -3962,6 +3962,35 @@ class TestEvalScore {
     }
 
     @Test
+    void anIndexPatternCoversEveryConcreteIndexItMatches() {
+        assertThat(EvalScore.coversEvery("acme*", List.of("acme-rs", "acme-std"))).isTrue();
+        assertThat(EvalScore.coversEvery("acme-*", List.of("acme-rs", "acme-std"))).isTrue();
+        assertThat(EvalScore.coversEvery("acme-r*", List.of("acme-rs", "acme-std"))).isFalse();
+        assertThat(EvalScore.coversEvery("acme.x*", List.of("acme-x1"))).isFalse();
+        assertThat(EvalScore.coversEvery("acme*", List.of())).isFalse();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void anElasticIndexDocNamingAnotherPatternCoveringEveryExpectedIndexNamesIt() {
+        // The variable's values hold the hyphen (-rs, -std), so the doc names acme* rather than acme-*.
+        final Map<String, Object> evalCase = expecting(Map.of("elastic_index", Map.of(
+                "index_pattern", "<INDEX>-*",
+                "documents_by_index", Map.of("<INDEX>-rs", 4, "<INDEX>-std", 6))));
+        final EvalScore covering = new EvalScore("c");
+        covering.scoreElasticIndex(evalCase, "acme", List.of(Map.of("type", "ElasticIndex", "name", "F",
+                "index_name", "acme*")), List.of(), List.of());
+        final EvalScore narrower = new EvalScore("c");
+        narrower.scoreElasticIndex(evalCase, "acme", List.of(Map.of("type", "ElasticIndex", "name", "F",
+                "index_name", "acme-r*")), List.of(), List.of());
+
+        assertThat((List<String>) covering.toMap().get("problems"))
+                .noneMatch(problem -> problem.startsWith("elastic index doc"));
+        assertThat((List<String>) narrower.toMap().get("problems"))
+                .anyMatch(problem -> problem.startsWith("elastic index doc"));
+    }
+
+    @Test
     void theNewestVersionOfTheCasesIndexTheBuildNamesIsScored() {
         // A build that started again at -v2 (the cluster admin not deleting -v1) is scored by -v2, not the name given.
         final List<Map<String, Object>> docs = List.of(

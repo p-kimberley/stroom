@@ -562,16 +562,14 @@ final class EventTrees {
                            + "confirms) is only for records no action element describes.");
         }
         final EventNode source = tree.kids.get("EventSource");
+        // A User anywhere below an action element: Authenticate/User, and Send/Source/User or Copy/Destination/User
+        // one level lower.
         final List<String> acted = new ArrayList<>();
         if (detail != null) {
-            detail.kids.forEach((name, node) -> {
-                if (node.kids.containsKey("User")) {
-                    acted.add(name + "/User");
-                }
-            });
+            detail.kids.values().forEach(action -> acted.addAll(users(action)));
         }
         if (!acted.isEmpty() && (source == null || !source.kids.containsKey("User"))) {
-            note(warnings, "[" + rule.name() + "] maps EventDetail/" + acted.getFirst() + " but not EventSource/User: "
+            note(warnings, "[" + rule.name() + "] maps " + String.join(" and ", acted) + " but not EventSource/User: "
                            + "EventSource/User/Id is the account that acted (for a logon, the account logging on), and "
                            + "searches by user read it. Map it as well, from the same input when it is the same "
                            + "account.");
@@ -773,6 +771,18 @@ final class EventTrees {
         out.add(node);
         for (final EventNode kid : node.kids.values()) {
             out.addAll(nodes(kid));
+        }
+        return out;
+    }
+
+    // The paths below Event of the User elements at or below a node, not looking inside a User.
+    private static List<String> users(final EventNode node) {
+        if (node.child != null && "User".equals(node.child.name())) {
+            return List.of(withoutEvent(node.path));
+        }
+        final List<String> out = new ArrayList<>();
+        for (final EventNode kid : node.kids.values()) {
+            out.addAll(users(kid));
         }
         return out;
     }

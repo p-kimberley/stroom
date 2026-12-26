@@ -798,6 +798,27 @@ class TestXsltGenerator extends XsltRuns {
     }
 
     @Test
+    void aUserDeeperBelowTheActionWithoutTheActingUserIsAWarning() {
+        // A Send's users are one level below it (Source/User, Destination/User), yet the acting user is still
+        // EventSource/User.
+        final List<Map<String, Object>> fields = json("""
+                [{"path": "EventDetail/TypeId", "value": "Send"},
+                 {"path": "EventDetail/Send/Source/User/Id", "field": "who"},
+                 {"path": "EventDetail/Send/Destination/User/Id", "field": "src"}]""");
+        final TranslationMapping m = mapping(with("common", without(BASE, "EventSource/User/Id"), "extract", json("""
+                [{"field": "msg", "regex": "^(\\\\S+) src=(\\\\S+)$", "names": ["who", "src"]}]"""), "events",
+                List.of(rule("send", List.of(), fields))));
+        assertThat(generate(m).warnings()).anySatisfy(w -> assertThat(w).startsWith(
+                "[send] maps EventDetail/Send/Source/User and EventDetail/Send/Destination/User but not "
+                + "EventSource/User: EventSource/User/Id is the account that acted"));
+        // With the acting user mapped as well, it is not said.
+        final TranslationMapping fine = mapping(with("extract", json("""
+                [{"field": "msg", "regex": "^(\\\\S+) src=(\\\\S+)$", "names": ["who", "src"]}]"""), "events",
+                List.of(rule("send", List.of(), fields))));
+        assertThat(generate(fine).warnings()).noneSatisfy(w -> assertThat(w).contains("but not EventSource/User"));
+    }
+
+    @Test
     void sharedTemplatesAreImportedAndCalledInTheirElementsPlace() {
         final List<Map<String, Object>> base = BASE.stream()
                 .filter(e -> !((String) e.get("path")).startsWith("EventSource/Device"))

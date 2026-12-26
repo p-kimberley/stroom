@@ -261,6 +261,48 @@ class TestSurveyFeedToolWindow {
                 .containsEntry("to", "2020-03-04T12:00:00Z");
     }
 
+    // A build's window whose time_to was taken from the clock, half an hour after the feed's newest stream.
+    @Test
+    void aWindowEndingAfterTheNewestStreamSaysItRunsPastIt() {
+        sampleFeedInABuild();
+        for (int i = 0; i < 5; i++) {
+            stream(10 + i, NEWEST - Duration.ofHours(4 - i).toMillis(), logins(2));
+        }
+
+        final Map<String, Object> result = json(call("{\"feed\": \"ACME-VPN\", \"build\": \"acme-v1\", "
+                                                     + "\"time_from\": \"2020-03-04T10:30:00Z\", "
+                                                     + "\"time_to\": \"2020-03-04T12:30:00Z\"}"));
+
+        assertThat(result.get("streams_read")).isEqualTo(List.of(13, 14));
+        assertThat(result).containsEntry(SurveyFeedTool.WINDOW_END_KEY, "The window runs past the feed's newest "
+                                                                        + "stream: it ends at "
+                                                                        + "2020-03-04T12:30:00.000Z, and the newest "
+                                                                        + "stream was created at "
+                                                                        + "2020-03-04T12:00:00.000Z. latest_hours "
+                                                                        + "counts back from the newest stream.");
+    }
+
+    @Test
+    void aWindowEndingAtOrBeforeTheNewestStreamHasNoNote() {
+        for (int i = 0; i < 5; i++) {
+            stream(10 + i, NEWEST - Duration.ofHours(4 - i).toMillis(), logins(2));
+        }
+
+        // Ending between two streams, before the newest.
+        assertThat(json(call("{\"feed\": \"ACME-VPN\", \"time_from\": \"2020-03-04T09:30:00Z\", "
+                             + "\"time_to\": \"2020-03-04T11:30:00Z\"}")))
+                .doesNotContainKey(SurveyFeedTool.WINDOW_END_KEY);
+        // Ending at the newest stream.
+        assertThat(json(call("{\"feed\": \"ACME-VPN\", \"time_from\": \"2020-03-04T10:30:00Z\", "
+                             + "\"time_to\": \"2020-03-04T12:00:00Z\"}")))
+                .doesNotContainKey(SurveyFeedTool.WINDOW_END_KEY);
+        // Open at its end, or the latest hours: each ends at the newest stream.
+        assertThat(json(call("{\"feed\": \"ACME-VPN\", \"time_from\": \"2020-03-04T10:30:00Z\"}")))
+                .doesNotContainKey(SurveyFeedTool.WINDOW_END_KEY);
+        assertThat(json(call("{\"feed\": \"ACME-VPN\", \"latest_hours\": 2}")))
+                .doesNotContainKey(SurveyFeedTool.WINDOW_END_KEY);
+    }
+
     @Test
     void aStreamOfTheWindowThatCantBeReadIsSaidUnreadableAndNotLeftToReadAgain() {
         // Otherwise a stream that can't be read stays left, so the window's last call reads only it, and ends in

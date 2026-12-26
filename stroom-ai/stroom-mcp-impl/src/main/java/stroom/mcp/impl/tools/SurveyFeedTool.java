@@ -259,6 +259,8 @@ class SurveyFeedTool extends AbstractBuiltInTool implements FeedParts {
     static final String ESCAPED_STEP_KEY = "source_type_field_note";
     /// What the result says of a step written as an XML entity.
     static final String ESCAPED_STEP_NOTE = "source_type_field's '&gt;' was read as the step '>': write '>' plainly.";
+    /// The result's key saying a window's `time_to` is after the feed's newest stream.
+    static final String WINDOW_END_KEY = "window_end_note";
     static final String AGGREGATED_ARG = "aggregated";
     static final String WHOLE_FEED_ARG = "whole_feed";
     static final String FIND_ARG = "find";
@@ -599,6 +601,7 @@ class SurveyFeedTool extends AbstractBuiltInTool implements FeedParts {
             final Map<String, Object> result = new LinkedHashMap<>(request.build() == null || request.find() != null
                     ? surveyed
                     : plan.get().withNext(context, request.build(), surveyed));
+            noteWindowPastNewest(result, request, feed);
             // A client outside Stroom takes only so much of a result; Stroom AI's chat keeps a large result itself,
             // and gives its model the outline in the result's stub.
             final String key = LargeResults.keyOf(request.build(), feed);
@@ -1979,6 +1982,23 @@ class SurveyFeedTool extends AbstractBuiltInTool implements FeedParts {
                     ? null
                     : newest.getFirst().getCreateMs();
         });
+    }
+
+    // A window given a time_to after the feed's newest stream (one taken from the clock, say) runs past it: said, with
+    // latest_hours, which counts back from the newest stream.
+    private void noteWindowPastNewest(final Map<String, Object> result, final Request request, final String feed) {
+        if (NullSafe.isBlankString(request.to())) {
+            return;
+        }
+        final long toMs = ProcessorFilterWrites.isoMs(request.to(), SurveyWindow.TIME_TO_ARG);
+        final List<Meta> newest = find(notDeletedTerms(feed, request.streamType()), 1, true);
+        if (newest.isEmpty() || toMs <= newest.getFirst().getCreateMs()) {
+            return;
+        }
+        result.put(WINDOW_END_KEY, "The window runs past the feed's newest stream: it ends at "
+                                   + FeedSampling.iso(toMs) + ", and the newest stream was created at "
+                                   + FeedSampling.iso(newest.getFirst().getCreateMs()) + ". "
+                                   + SurveyWindow.LATEST_HOURS_ARG + " counts back from the newest stream.");
     }
 
     private static ExpressionOperator feedTerms(final String feed, final String streamType) {

@@ -5477,6 +5477,10 @@ again, they would end the later calls in "Nothing readable"). `window` (`said`, 
 COVERED: 99 of the 289 streams created in ... read, 1 unreadable; 189 left` until every one is read or tried. A
 failed read never counts towards covered, in a window or a spread: a spread's `covered: every stream in the feed has
 been read whole but the 1 unreadable (Stroom couldn't read them)`, and its saturation counts only the streams read.
+A `time_to` after the feed's newest stream (one taken from the clock, say) adds `window_end_note`: "The window runs
+past the feed's newest stream: it ends at ..., and the newest stream was created at .... latest_hours counts back from
+the newest stream." (`SurveyFeedTool.noteWindowPastNewest`; none for a window ending at or before the newest stream,
+one open at its end, or `latest_hours`).
 Refused: `latest_hours` with `time_from`/`time_to`; `time_from` not before `time_to` (an empty window, or one ending before it
 starts); a time that isn't ISO; a window with `stream_ids` or `find`, or, without a build, `max_streams`; no
 streams created in the window. A window holding more than the most a sample reads (`ai.sampling.surveyMaxStreams`, default

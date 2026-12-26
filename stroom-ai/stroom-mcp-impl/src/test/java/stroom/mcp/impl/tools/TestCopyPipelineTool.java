@@ -22,6 +22,8 @@ import stroom.ai.impl.tools.ToolCallContext;
 import stroom.ai.impl.tools.ToolName;
 import stroom.ai.impl.tools.ToolResult;
 import stroom.ai.impl.tools.documents.KeptMapping;
+import stroom.ai.impl.tools.indexing.FieldPlan;
+import stroom.ai.impl.tools.indexing.IndexVariable;
 import stroom.docref.DocRef;
 import stroom.pipeline.shared.PipelineDoc;
 import stroom.pipeline.shared.TextConverterDoc;
@@ -656,6 +658,48 @@ class TestCopyPipelineTool {
     }
 
     @Test
+    void aNewVersionsIndexingXsltKeepsAPlanNamingTheNewVersionsOwnIndex() {
+        // The copy writes to acme-events-v2: its kept plan names that index, so the checks reading the plan
+        // (templates, verify_index, the index names its variables give) read the index the copy writes to.
+        elasticSource("acme-events-v1");
+        pipelines.world.docs.put("x1", ((XsltDoc) pipelines.world.docs.get("x1")).copy()
+                .description(KeptMapping.withMapping("", "index", plan("acme-events-v1").toJson()))
+                .build());
+
+        call("{\"build\": \"" + BUILD + "\", \"source_uuid\": \"p1\", \"new_name\": \"" + ELASTIC_PIPELINE + "\"}",
+                BuildToolCalls.user(Map.of("value", true)).context());
+
+        final XsltDoc copied = (XsltDoc) docNamed("Acme-Events-V1.1-Indexing-XSLT");
+        assertThat(FieldPlan.fromJson(KeptMapping.readMapping(copied.getDescription()).orElseThrow().payload())
+                .indexName()).isEqualTo("acme-events-v2");
+        // The original's plan is untouched.
+        assertThat(FieldPlan.fromJson(KeptMapping.readMapping(((XsltDoc) pipelines.world.docs.get("x1"))
+                .getDescription()).orElseThrow().payload()).indexName()).isEqualTo("acme-events-v1");
+    }
+
+    @Test
+    void aCopiedDescriptionIsLeftAsItIsWhereThereIsNoPlanOfTheOldIndexToRename() {
+        final String otherIndex = KeptMapping.withMapping("", "index", plan("other-v1").toJson());
+        final String translation = KeptMapping.withMapping("", "translation", Map.of("input", "json"));
+
+        assertThat(CopyPipelineTool.withNewIndexName(otherIndex, "acme-v1", "acme-v2")).isEqualTo(otherIndex);
+        assertThat(CopyPipelineTool.withNewIndexName(translation, "acme-v1", "acme-v2")).isEqualTo(translation);
+        assertThat(CopyPipelineTool.withNewIndexName("", "acme-v1", "acme-v2")).isEmpty();
+        final String own = KeptMapping.withMapping("", "index", plan("acme-v1").toJson());
+        assertThat(CopyPipelineTool.withNewIndexName(own, "acme-v1", null)).isEqualTo(own);
+        assertThat(CopyPipelineTool.withNewIndexName(own, "acme-v1", "acme-v1")).isEqualTo(own);
+        // A name with variables is renamed as it is, variables and all.
+        final Map<String, Object> withVariable = new LinkedHashMap<>(plan("acme-v1").toJson());
+        withVariable.put("index_name", "acme{_suffix}-v1");
+        withVariable.put("index_variables", List.of(Map.of("name", "_suffix", "value", "'x'", "otherwise", "std")));
+        final String variable = KeptMapping.withMapping("", "index", FieldPlan.fromJson(withVariable).toJson());
+        final FieldPlan renamed = FieldPlan.fromJson(KeptMapping.readMapping(CopyPipelineTool.withNewIndexName(
+                variable, "acme{_suffix}-v1", "acme{_suffix}-v2")).orElseThrow().payload());
+        assertThat(renamed.indexName()).isEqualTo("acme{_suffix}-v2");
+        assertThat(renamed.indexVariables()).extracting(IndexVariable::name).containsExactly("_suffix");
+    }
+
+    @Test
     void aNewVersionsElasticIndexDocKeepsTheSitesVectorSearchSettings() {
         elasticSource("acme-events-v1");
         // A dense vector field the site set up by hand: its embedding model, kNN count and rerank settings.
@@ -771,6 +815,15 @@ class TestCopyPipelineTool {
         pipelines.world.add(ElasticIndexDoc.TYPE, indexDocName, folder, "es1");
         pipelines.world.docs.put("es1", ElasticIndexDoc.builder().uuid("es1").name(indexDocName)
                 .version("v0").indexName(index).clusterRef(CLUSTER).build());
+    }
+
+    // A small Elasticsearch plan writing to the index given.
+    private static FieldPlan plan(final String index) {
+        return FieldPlan.fromJson(Map.of("backend", "elasticsearch", "index_name", index, "time_field", "@timestamp",
+                "fields", List.of(
+                        Map.of("name", "StreamId", "type", "id", "source", "@StreamId"),
+                        Map.of("name", "EventId", "type", "id", "source", "@EventId"),
+                        Map.of("name", "@timestamp", "type", "date", "source", "EventTime/TimeCreated"))));
     }
 
     // No pipeline, XSLT or Elastic Index doc made (the build's record may be).

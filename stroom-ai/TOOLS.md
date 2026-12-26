@@ -8566,7 +8566,8 @@ nothing it matches is offered for deletion.
   (refused when true: a copy is always a new version).
 * **Returns**: `type`, `uuid`, `name`, `copy_of`, `copied_documents`, `source_types` (a new version of a group's
   pipeline: the registry rows moved to it), `index_name` and `index_docs` (a new version's own index and its Elastic
-  Index docs), `test_index` and `test_index_note` (a copy whose indexing filter names a production Lucene index:
+  Index docs; the index plan a copied indexing XSLT keeps names the new index too, `CopyPipelineTool.withNewIndexName`,
+  where it named the original's), `test_index` and `test_index_note` (a copy whose indexing filter names a production Lucene index:
   pointed at the build's test index `<INDEX>-MCP-TEST` at once, made now, `BuildTestIndexes.redirect`; otherwise
   the copy says nothing of one and an agent may make test indexes of its own), `note`, and `next`; or
   `needs_names` (see above).

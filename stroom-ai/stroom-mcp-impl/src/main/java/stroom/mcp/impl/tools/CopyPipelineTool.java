@@ -30,6 +30,7 @@ import stroom.ai.impl.tools.ToolSchema.ObjectSchema;
 import stroom.ai.impl.tools.ToolText;
 import stroom.ai.impl.tools.documents.DocumentAccess;
 import stroom.ai.impl.tools.documents.KeptMapping;
+import stroom.ai.impl.tools.indexing.FieldPlan;
 import stroom.ai.impl.tools.processing.MergedPipeline;
 import stroom.ai.shared.AiToolCategory;
 import stroom.docref.DocRef;
@@ -358,7 +359,8 @@ class CopyPipelineTool extends AbstractBuiltInTool {
                                                   + "original's code is not copied)"));
                 copies.put(entity.getUuid(), alreadyCopied(build, entity)
                         .or(() -> saved)
-                        .orElseGet(() -> copyDocument(entity, names.get(entity.getUuid()), build, role)));
+                        .orElseGet(() -> copyDocument(entity, names.get(entity.getUuid()), build, role,
+                                settled)));
             }
         }
         final List<PipelineProperty> rewired = new ArrayList<>();
@@ -857,7 +859,8 @@ class CopyPipelineTool extends AbstractBuiltInTool {
     private DocRef copyDocument(final DocRef original,
                                 final String name,
                                 final String build,
-                                final String role) {
+                                final String role,
+                                final NewVersion settled) {
         final Object content = documentAccess.read(original)
                 .orElseThrow(() -> new ToolRefusal(original.getType() + " " + original.getUuid() + " can't be "
                                                    + "read: it doesn't exist, or you don't have permission to "
@@ -872,7 +875,9 @@ class CopyPipelineTool extends AbstractBuiltInTool {
         final Object filled = switch (content) {
             case final XsltDoc xslt -> ((XsltDoc) made).copy()
                     .data(xslt.getData())
-                    .description(xslt.getDescription())
+                    .description(settled == null
+                            ? xslt.getDescription()
+                            : withNewIndexName(xslt.getDescription(), settled.oldIndexName(), settled.indexName()))
                     .build();
             case final TextConverterDoc converter -> ((TextConverterDoc) made).copy()
                     .data(converter.getData())
@@ -886,6 +891,26 @@ class CopyPipelineTool extends AbstractBuiltInTool {
                 ? doc.getName()
                 : name;
         return new DocRef(original.getType(), ref.getUuid(), savedName);
+    }
+
+    /// The description of a copied indexing XSLT, the index plan it keeps naming the new version's own index: the
+    /// plan is the copy's, so its checks (template, verify_index, the index names its variables give) read the index
+    /// the copy writes to. Any other description, or a copy keeping the original's index, as it is.
+    ///
+    /// @param description  The original XSLT's description.
+    /// @param oldIndexName The index the original writes to, or null.
+    /// @param newIndexName The new version's own index, or null where it keeps the original's.
+    /// @return The copy's description.
+    static String withNewIndexName(final String description, final String oldIndexName, final String newIndexName) {
+        if (oldIndexName == null || newIndexName == null || newIndexName.equals(oldIndexName)) {
+            return description;
+        }
+        return KeptMapping.readMapping(description)
+                .filter(kept -> "index".equals(kept.kind()))
+                .map(kept -> FieldPlan.fromJson(kept.payload()))
+                .filter(plan -> oldIndexName.equalsIgnoreCase(plan.indexName()))
+                .map(plan -> KeptMapping.withMapping(description, "index", plan.withIndexName(newIndexName).toJson()))
+                .orElse(description);
     }
 
     private String required(final ToolCall call, final String name) {

@@ -18,6 +18,7 @@ package stroom.mcp.impl.tools;
 
 import stroom.ai.impl.tools.generation.XsltStyle;
 import stroom.ai.impl.tools.indexing.FieldPlan;
+import stroom.ai.impl.tools.indexing.PlanFunction;
 import stroom.ai.impl.tools.indexing.PlannedField;
 
 import org.junit.jupiter.api.Test;
@@ -78,6 +79,17 @@ class TestIndexPlanRedraft {
         assertThat(redrafted.said()).containsEntry("added", redrafted.added())
                 .containsEntry("removed", redrafted.removed())
                 .containsKey("still_left_out");
+    }
+
+    @Test
+    void theLatestPlansFunctionsStand() {
+        final PlanFunction upper = new PlanFunction("upper", List.of("s"), null, "upper-case($s)");
+        final FieldPlan latest = LATEST.withFunctions(List.of(upper));
+
+        final IndexPlanRedraft.Redrafted redrafted = IndexPlanRedraft.redraft(latest, fresh(), Set.of(),
+                readNow(USER, FILE, PORT, "EventTime/TimeCreated"), List.of());
+
+        assertThat(redrafted.plan().functions()).containsExactly(upper);
     }
 
     @Test

@@ -234,16 +234,21 @@ class TestE2eElasticNewVersion extends AbstractE2eTest {
                                 "if (matches(., '^\\d+@[^@]+@')) then replace(., '^\\d+@([^@]+)@.*$', '$1') "
                                 + "else ()"),
                         obj("name", "event.version", "type", "keyword", "source", "EventDetail/TypeId", "value",
-                                "if (matches(., '@\\d+$')) then replace(., '^.*@(\\d+)$', '$1') else ()")),
+                                "plan:type-part(., 3)[matches(., '^\\d+$')]")),
                 "index_variables", List.of(obj("name", "_suffix", "cases", List.of(obj("when",
-                        "contains(EventDetail/TypeId, '@Sysmon@')", "value", "'-sysmon'")), "otherwise", "-security")));
+                        "plan:type-part(EventDetail/TypeId, 2) = 'Sysmon'", "value", "'-sysmon'")), "otherwise",
+                        "-security")),
+                // A function of the plan's own, called by a value expression and by the variable.
+                "functions", List.of(obj("name", "type-part", "params", List.of("t", "n"), "as", "xs:string?",
+                        "body", "tokenize(string($t), '@')[$n]")));
         final String xslt = uuidOf(client.json("save_xslt", args("build", source.build(), "name",
                 names + "-V1.0-Indexing-XSLT", "index_plan", plan)));
         final String indexing = uuidOf(agreed("create_indexing_pipeline", args("build", source.build(),
                 "name", names + "-V1.0-Indexing", "template_uuid", template, "xslt_uuid", xslt, "index_name",
                 production, "cluster_uuid", cluster.getUuid())));
         final String written = readXslt(xslt).getData();
-        assertThat(written).contains("<string key=\"_suffix\">", "xsl:function");
+        assertThat(written).contains("<string key=\"_suffix\">", "xsl:function",
+                "<xsl:function name=\"plan:type-part\" as=\"xs:string?\"");
         assertThat(stepSample(indexing, events)).containsEntry("verdict", "clean");
         final Map<String, Object> productionTemplate = agreed("propose_index_template", args("pipeline_uuid",
                 indexing, "plan", plan, "events_stream_ids", events, "without_example", true));
@@ -276,7 +281,8 @@ class TestE2eElasticNewVersion extends AbstractE2eTest {
                 .findFirst()
                 .orElseThrow();
         final String copiedCode = readXslt(copiedXslt).getData();
-        assertThat(copiedCode).contains("<string key=\"_suffix\">", "replace(., '^(\\d+)@.*$', '$1')");
+        assertThat(copiedCode).contains("<string key=\"_suffix\">", "replace(., '^(\\d+)@.*$', '$1')",
+                "<xsl:function name=\"plan:type-part\"", "plan:type-part(EventDetail/TypeId, 2)");
         final String copy = uuidOf(copied);
         // The Elastic Index doc copied for the next version's pattern.
         final String copyIndexDoc = (String) list(copied, "index_docs").getFirst().get("uuid");

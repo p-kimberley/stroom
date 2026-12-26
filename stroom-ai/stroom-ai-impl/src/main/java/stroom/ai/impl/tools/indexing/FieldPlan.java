@@ -88,6 +88,8 @@ import java.util.regex.Matcher;
 ///                         indexed as event.code); a stand-in with none listed applies to every field.
 /// @param indexVariables   `index_variables`: Elasticsearch: the variables in the index name (`{_suffix}` in
 ///                         `windows-events{_suffix}-v1`), each set per event ([IndexVariable]); none for a fixed name.
+/// @param functions        `functions`: functions the plan defines itself, which its value expressions and index
+///                         variables call as `plan:<name>(...)` ([PlanFunction]); none by default.
 public record FieldPlan(String backend,
                         String indexName,
                         String timeField,
@@ -103,7 +105,8 @@ public record FieldPlan(String backend,
                         Map<String, String> standIns,
                         String eventsNamespace,
                         Map<String, List<String>> standInFields,
-                        List<IndexVariable> indexVariables) {
+                        List<IndexVariable> indexVariables,
+                        List<PlanFunction> functions) {
 
     /// The Elasticsearch backend.
     public static final String ELASTICSEARCH = "elasticsearch";
@@ -126,6 +129,7 @@ public record FieldPlan(String backend,
                 .forEach((value, names) -> scopes.put(value, List.copyOf(names)));
         standInFields = Collections.unmodifiableMap(scopes);
         indexVariables = List.copyOf(Objects.requireNonNullElse(indexVariables, List.of()));
+        functions = List.copyOf(Objects.requireNonNullElse(functions, List.of()));
         // Only a namespace other than the standard one is kept, so a plan for standard Events is as it always was.
         eventsNamespace = NullSafe.isBlankString(eventsNamespace)
                           || EventsNamespaces.isStandard(eventsNamespace.strip())
@@ -239,6 +243,44 @@ public record FieldPlan(String backend,
                 customNamespaces, style, standIns, eventsNamespace, standInFields, List.of());
     }
 
+    /// A plan defining no functions of its own.
+    ///
+    /// @param backend          `lucene` or `elasticsearch`.
+    /// @param indexName        The index name.
+    /// @param timeField        The time field's name.
+    /// @param fields           The planned fields.
+    /// @param dropWhen         XPath tests on an Event for events the index must not hold.
+    /// @param discovery        Set for a discovery index, else null.
+    /// @param imports          Shared XSLTs imported with no call.
+    /// @param shared           Named templates from shared XSLTs the XSLT calls.
+    /// @param subobjects       Elasticsearch: the index template's subobjects setting.
+    /// @param convention       The naming convention the plan follows, or null.
+    /// @param customNamespaces ECS: the top-level names the plan's own fields go under.
+    /// @param style            How the indexing XSLT is written.
+    /// @param standIns         Values the Events hold for none, each with what the user chose to index it as.
+    /// @param eventsNamespace  The namespace the Events are written in, or null for event-logging:3.
+    /// @param standInFields    For a stand-in, the fields its treatment applies to.
+    /// @param indexVariables   Elasticsearch: the variables in the index name.
+    public FieldPlan(final String backend,
+                     final String indexName,
+                     final String timeField,
+                     final List<PlannedField> fields,
+                     final List<String> dropWhen,
+                     final Discovery discovery,
+                     final List<String> imports,
+                     final List<SharedTemplate> shared,
+                     final boolean subobjects,
+                     final String convention,
+                     final List<String> customNamespaces,
+                     final XsltStyle style,
+                     final Map<String, String> standIns,
+                     final String eventsNamespace,
+                     final Map<String, List<String>> standInFields,
+                     final List<IndexVariable> indexVariables) {
+        this(backend, indexName, timeField, fields, dropWhen, discovery, imports, shared, subobjects, convention,
+                customNamespaces, style, standIns, eventsNamespace, standInFields, indexVariables, List.of());
+    }
+
     /// @param backend   `lucene` or `elasticsearch`.
     /// @param indexName The index name.
     /// @param timeField The time field's name.
@@ -304,9 +346,16 @@ public record FieldPlan(String backend,
                 Discovery.standIns(reader, fields.stringMap("stand_ins"), loc),
                 fields.optionalString("events_namespace"),
                 standInScopes(fields.models("stand_in_fields", (value, at) -> standInScope(reader, value, at))),
-                fields.models("index_variables", (value, at) -> IndexVariable.read(reader, value, at)));
+                fields.models("index_variables", (value, at) -> IndexVariable.read(reader, value, at)),
+                fields.models("functions", (value, at) -> PlanFunction.read(reader, value, at)));
         if (fields.ok()) {
             final String wrong = plan.variablesProblem();
+            if (wrong != null) {
+                fields.valueError(wrong);
+            }
+        }
+        if (fields.ok()) {
+            final String wrong = PlanFunctions.problem(plan);
             if (wrong != null) {
                 fields.valueError(wrong);
             }
@@ -355,6 +404,10 @@ public record FieldPlan(String backend,
         // Likewise only for an index name with variables.
         if (!indexVariables.isEmpty()) {
             json.put("index_variables", indexVariables.stream().map(IndexVariable::toJson).toList());
+        }
+        // Likewise only for a plan defining functions.
+        if (!functions.isEmpty()) {
+            json.put("functions", functions.stream().map(PlanFunction::toJson).toList());
         }
         return json;
     }
@@ -412,21 +465,39 @@ public record FieldPlan(String backend,
     /// @return This plan with them (in place of those it has).
     public FieldPlan withIndexVariables(final List<IndexVariable> variables) {
         return new FieldPlan(backend, indexName, timeField, fields, dropWhen, discovery, imports, shared, subobjects,
-                convention, customNamespaces, style, standIns, eventsNamespace, standInFields, variables);
+                convention, customNamespaces, style, standIns, eventsNamespace, standInFields, variables, functions);
+    }
+
+    /// @param functions The functions the plan defines itself.
+    /// @return This plan with them (in place of those it has).
+    public FieldPlan withFunctions(final List<PlanFunction> functions) {
+        return new FieldPlan(backend, indexName, timeField, fields, dropWhen, discovery, imports, shared, subobjects,
+                convention, customNamespaces, style, standIns, eventsNamespace, standInFields, indexVariables,
+                functions);
+    }
+
+    /// @param imports Shared XSLTs imported with no call.
+    /// @return This plan importing them (in place of those it imports).
+    public FieldPlan withImports(final List<String> imports) {
+        return new FieldPlan(backend, indexName, timeField, fields, dropWhen, discovery, imports, shared, subobjects,
+                convention, customNamespaces, style, standIns, eventsNamespace, standInFields, indexVariables,
+                functions);
     }
 
     /// @param fields Other fields.
     /// @return This plan with them.
     public FieldPlan withFields(final List<PlannedField> fields) {
         return new FieldPlan(backend, indexName, timeField, fields, dropWhen, discovery, imports, shared, subobjects,
-                convention, customNamespaces, style, standIns, eventsNamespace, standInFields, indexVariables);
+                convention, customNamespaces, style, standIns, eventsNamespace, standInFields, indexVariables,
+                functions);
     }
 
     /// @param indexName Another index name.
     /// @return This plan for that index.
     public FieldPlan withIndexName(final String indexName) {
         return new FieldPlan(backend, indexName, timeField, fields, dropWhen, discovery, imports, shared, subobjects,
-                convention, customNamespaces, style, standIns, eventsNamespace, standInFields, indexVariables);
+                convention, customNamespaces, style, standIns, eventsNamespace, standInFields, indexVariables,
+                functions);
     }
 
     /// @param convention       The convention the plan follows, or null.
@@ -434,14 +505,16 @@ public record FieldPlan(String backend,
     /// @return This plan following it.
     public FieldPlan withConvention(final String convention, final List<String> customNamespaces) {
         return new FieldPlan(backend, indexName, timeField, fields, dropWhen, discovery, imports, shared, subobjects,
-                convention, customNamespaces, style, standIns, eventsNamespace, standInFields, indexVariables);
+                convention, customNamespaces, style, standIns, eventsNamespace, standInFields, indexVariables,
+                functions);
     }
 
     /// @param style How the indexing XSLT is written.
     /// @return This plan written so.
     public FieldPlan withStyle(final XsltStyle style) {
         return new FieldPlan(backend, indexName, timeField, fields, dropWhen, discovery, imports, shared, subobjects,
-                convention, customNamespaces, style, standIns, eventsNamespace, standInFields, indexVariables);
+                convention, customNamespaces, style, standIns, eventsNamespace, standInFields, indexVariables,
+                functions);
     }
 
     /// @param chosen What the user chose for stand-ins for none, by value; added to (and replacing) those it has.
@@ -450,7 +523,7 @@ public record FieldPlan(String backend,
         final Map<String, String> all = new LinkedHashMap<>(standIns);
         all.putAll(chosen);
         return new FieldPlan(backend, indexName, timeField, fields, dropWhen, discovery, imports, shared, subobjects,
-                convention, customNamespaces, style, all, eventsNamespace, standInFields, indexVariables);
+                convention, customNamespaces, style, all, eventsNamespace, standInFields, indexVariables, functions);
     }
 
     /// @param chosen What the user chose for stand-ins for none, by value; added to (and replacing) those it has.
@@ -468,7 +541,7 @@ public record FieldPlan(String backend,
             }
         });
         return new FieldPlan(backend, indexName, timeField, fields, dropWhen, discovery, imports, shared, subobjects,
-                convention, customNamespaces, style, all, eventsNamespace, allScopes, indexVariables);
+                convention, customNamespaces, style, all, eventsNamespace, allScopes, indexVariables, functions);
     }
 
     /// @param treatment One of [Discovery#STAND_IN_TREATMENTS].
@@ -484,7 +557,7 @@ public record FieldPlan(String backend,
     /// @return This plan reading Events in it.
     public FieldPlan withEventsNamespace(final String namespace) {
         return new FieldPlan(backend, indexName, timeField, fields, dropWhen, discovery, imports, shared, subobjects,
-                convention, customNamespaces, style, standIns, namespace, standInFields, indexVariables);
+                convention, customNamespaces, style, standIns, namespace, standInFields, indexVariables, functions);
     }
 
     /// @return The namespace the Events are written in: [#eventsNamespace()], else event-logging:3.

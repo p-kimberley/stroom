@@ -19,6 +19,7 @@ package stroom.mcp.impl.tools;
 import stroom.ai.impl.tools.ToolRefusal;
 import stroom.ai.impl.tools.indexing.FieldPlan;
 import stroom.ai.impl.tools.indexing.IndexVariable;
+import stroom.ai.impl.tools.indexing.PlanFunction;
 import stroom.ai.impl.tools.indexing.PlannedField;
 
 import org.junit.jupiter.api.Test;
@@ -79,6 +80,27 @@ class TestPlanSampleValues {
                 .contains("unchanged").contains("if (matches(., '<pattern>'))"));
         assertThat(sampled.notes()).anySatisfy(note -> assertThat(note).startsWith("event.kind: its value expression "
                                                                                    + "gives no value"));
+    }
+
+    @Test
+    void theFunctionsAreCalledOverTheSampleAndOneNoExpressionCallsIsNoted() {
+        final FieldPlan plan = plan(List.of(PlannedField.builder().name("event.code").type("long")
+                .source("EventDetail/TypeId").expression("plan:part(., 1)").build()), "windows", List.of())
+                .withFunctions(List.of(new PlanFunction("part", List.of("t", "n"), "xs:string?",
+                                "tokenize(string($t), '@')[$n]"),
+                        new PlanFunction("upper", List.of("s"), null, "upper-case($s)")));
+
+        final PlanSampleValues.Sampled sampled = PlanSampleValues.of(plan, List.of(event("4624@Security@1"),
+                event("7@System@2")), List.of());
+
+        assertThat(sampled.markdown()).contains("| `event.code` | `plan:part(., 1)` | 2 of 2 | `4624`, `7` |");
+        assertThat(sampled.notes()).singleElement().asString().startsWith("function upper is called by no field "
+                                                                          + "value or index variable");
+        // A plan with functions but no expression calling any reads no events, and still says so.
+        final FieldPlan uncalled = plan(List.of(), "windows", List.of())
+                .withFunctions(List.of(new PlanFunction("upper", List.of("s"), null, "upper-case($s)")));
+        assertThat(PlanSampleValues.read(null, uncalled, List.of(1L)).notes()).singleElement().asString()
+                .contains("function upper");
     }
 
     @Test

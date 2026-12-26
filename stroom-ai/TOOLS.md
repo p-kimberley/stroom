@@ -11438,6 +11438,26 @@ Lucene or the index a discovery one, or the name with every variable its `otherw
 document, from an `xsl:function` (`plan:variable_<name>`). `changes={"index_variables": [...]}` replaces them; a
 redraft keeps the kept plan's unless others are given.
 
+A plan may define functions of its own (`functions`, `PlanFunction`), only for logic several value or variable
+expressions share: `{"name": "type-part", "params": ["t", "n"], "as": "xs:string?", "body": "tokenize(string($t),
+'@')[$n]"}`, called as `plan:type-part(., 1)`. The body is an XPath expression on its parameters (`$t`, each any
+sequence; no context item), with no inline or higher-order functions; `as` is optional (any sequence). The indexing
+XSLT holds each as an `xsl:function` before the generated ones, and `PlannedValues` compiles the same text beside
+them (`XsltExpressions.compile(namespace, definitions, declared)`), so the draft's values and the XSLT's agree.
+When the plan is read (`PlanFunctions.problem`), and for draft_index_mapping's `functions` argument, these are
+refused: a name not an NCName or starting `value-` or `variable_` (the generated functions' names), a parameter
+named twice, an empty body, a body refused as value expressions are (functions reading outside the event, Stroom's
+functions but `stroom:hex-to-dec`), a function given twice, a call of a function the plan doesn't define, a function
+calling itself directly or through others (no recursion), a function that doesn't compile (said by its name: each
+function is written on its own line of the stylesheet compiled, so Saxon's error line names it), an expression whose
+call doesn't compile beside them (wrong arity, say), `drop_when` calling one (its tests are evaluated as plain XPath),
+and functions in a discovery plan. A value or variable expression calling a function is only checked for refusal when
+read on its own (`XsltExpressions.problem`), then compiled beside the plan's functions. A function no expression
+reaches (directly or through another function) is noted in the draft's notes (`PlanFunctions.unusedNotes`), not
+refused. Functions are kept with the plan (written only when there are any), carried by every copy of it and by a
+redraft, unless the call gives others; `changes={"functions": [...]}` amends them as `fields`, by name (`{"name": ...,
+"remove": true}` removes one).
+
 With value expressions or variables, a draft (and an amendment) reads the first records of its Events streams (100 a
 stream, 300 in all, `PlanSampleValues`) and shows, below the plan's table, what each expression gives over them
 (events with a value, the first distinct values) and the index names with the events going to each (`sample_values`,
@@ -13103,8 +13123,8 @@ them in.
 
 * **`FieldPlan`**, **`PlannedField`**, **`Discovery`**: the plan. A `FieldPlan` has `backend`, `index_name`,
   `time_field`, `fields`, `drop_when`, `discovery`, `imports`, `shared`, `subobjects`, `convention`,
-  `custom_namespaces`, `style` (the XSLT style from an AGENTS doc's style section, else defaults), `stand_ins` and
-  `index_variables` (written only when there are any). A
+  `custom_namespaces`, `style` (the XSLT style from an AGENTS doc's style section, else defaults), `stand_ins`,
+  `index_variables` and `functions` (each written only when there are any). A
   `PlannedField` has `name`, `type` (`id`, `keyword`, `text`, `date`, `long`, `double`, `boolean`, `ip`, or `object`),
   `source`, `description`, `value` (a constant's value, or any other field's value expression on its source's
   value, `PlannedField.expression`, written only when given), `multiple`, and for a field of objects `items` and

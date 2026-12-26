@@ -166,7 +166,8 @@ public final class MappingChanges {
     ///
     /// @param base    An index field plan, as JSON-like values (left as it is).
     /// @param changes What changes: `fields` (each replacing the field of its name whole, or added;
-    ///                `{"name": ..., "remove": true}` removing one), any other key replacing that key whole.
+    ///                `{"name": ..., "remove": true}` removing one), `functions` likewise by name, any other key
+    ///                replacing that key whole.
     /// @return The plan with the changes merged in, and what each did.
     /// @throws ToolRefusal if a change can't apply.
     public static Applied applyPlanChanges(final Map<String, Object> base, final Object changes) {
@@ -177,36 +178,47 @@ public final class MappingChanges {
         final Map<String, Object> merged = copyMap(base);
         final List<String> done = new ArrayList<>();
         for (final Map.Entry<String, Object> change : given.entrySet()) {
-            if (!"fields".equals(change.getKey())) {
+            if ("fields".equals(change.getKey())) {
+                changeByName(listIn(merged, "fields"), "fields", "field", change.getValue(), done);
+            } else if ("functions".equals(change.getKey())) {
+                changeByName(listIn(merged, "functions"), "functions", "function", change.getValue(), done);
+            } else {
                 merged.put(change.getKey(), change.getValue());
                 done.add("'" + change.getKey() + "' replaced");
-                continue;
-            }
-            final List<Object> fields = listIn(merged, "fields");
-            for (final Object field : each(change.getValue())) {
-                if (!(field instanceof final Map<?, ?> named) || !JsonValues.truthy(named.get("name"))) {
-                    throw new ToolRefusal("Each entry in changes.fields needs its name: it replaces the "
-                                          + "field of that name whole, or is added");
-                }
-                final Object name = named.get("name");
-                final int at = indexOf(fields, "name", name);
-                if (JsonValues.truthy(named.get("remove"))) {
-                    if (at < 0) {
-                        throw new ToolRefusal("changes.fields removes '" + str(name) + "', which the plan "
-                                              + "does not have (its fields: " + names(fields) + ")");
-                    }
-                    fields.remove(at);
-                    done.add("field '" + str(name) + "' removed");
-                } else if (at < 0) {
-                    fields.add(field);
-                    done.add("field '" + str(name) + "' added");
-                } else {
-                    fields.set(at, field);
-                    done.add("field '" + str(name) + "' replaced");
-                }
             }
         }
         return new Applied(merged, done);
+    }
+
+    // A plan's entries by name (its fields, its functions): each change replaces the entry of its name whole, or is
+    // added; with remove: true it removes that entry.
+    private static void changeByName(final List<Object> entries,
+                                     final String key,
+                                     final String kind,
+                                     final Object value,
+                                     final List<String> done) {
+        for (final Object entry : each(value)) {
+            if (!(entry instanceof final Map<?, ?> named) || !JsonValues.truthy(named.get("name"))) {
+                throw new ToolRefusal("Each entry in changes." + key + " needs its name: it replaces the "
+                                      + kind + " of that name whole, or is added");
+            }
+            final Object name = named.get("name");
+            final int at = indexOf(entries, "name", name);
+            if (JsonValues.truthy(named.get("remove"))) {
+                if (at < 0) {
+                    throw new ToolRefusal("changes." + key + " removes '" + str(name) + "', which the plan "
+                                          + "does not have (its " + key + ": " + names(entries) + ")");
+                }
+                entries.remove(at);
+                done.add(kind + " '" + str(name) + "' removed");
+            } else if (at < 0) {
+                entries.add(entry);
+                done.add(kind + " '" + str(name) + "' added");
+            } else {
+                entries.set(at, entry);
+                done.add(kind + " '" + str(name) + "' replaced");
+            }
+        }
     }
 
     // Extract entries by the fields they extract. Were changes.extract to replace the whole list, an agent sending its

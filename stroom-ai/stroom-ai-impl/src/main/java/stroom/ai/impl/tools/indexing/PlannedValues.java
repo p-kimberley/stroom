@@ -294,7 +294,7 @@ public final class PlannedValues {
     // The plan's functions compiled for Events in a namespace, once.
     private XsltExpressions.Compiled functions(final String namespace) {
         return functionsByNamespace.computeIfAbsent(namespace, ns ->
-                XsltExpressions.compile(ns, expressions().definitions()));
+                XsltExpressions.compile(ns, expressions().definitions(), expressions().declared()));
     }
 
     /// @param field A constant field.

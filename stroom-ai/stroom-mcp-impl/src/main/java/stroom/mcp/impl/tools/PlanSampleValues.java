@@ -20,6 +20,7 @@ import stroom.ai.impl.tools.ToolRefusal;
 import stroom.ai.impl.tools.ToolText;
 import stroom.ai.impl.tools.indexing.FieldPlan;
 import stroom.ai.impl.tools.indexing.IndexVariable;
+import stroom.ai.impl.tools.indexing.PlanFunctions;
 import stroom.ai.impl.tools.indexing.PlannedField;
 import stroom.ai.impl.tools.indexing.PlannedValues;
 import stroom.ai.impl.tools.streams.StreamReader;
@@ -39,9 +40,9 @@ import java.util.regex.Pattern;
 
 /// What an index plan's expressions (its fields' value expressions and its index name's variables) give over the
 /// sample's events, as a draft shows them: each field's values, the index names with their events, and what is
-/// worth a look (values the source's own unchanged). An expression failing on an event, a number field given a value
-/// that isn't a number, or an index name Elasticsearch would refuse is refused before the plan is kept: Stroom would
-/// fail those documents.
+/// worth a look (values the source's own unchanged, functions of the plan no expression calls). An expression
+/// failing on an event, a number field given a value that isn't a number, or an index name Elasticsearch would
+/// refuse is refused before the plan is kept: Stroom would fail those documents.
 final class PlanSampleValues {
 
     private static final LambdaLogger LOGGER = LambdaLoggerFactory.getLogger(PlanSampleValues.class);
@@ -78,7 +79,11 @@ final class PlanSampleValues {
     static Sampled read(final StreamReader streamReader, final FieldPlan plan, final List<Long> streamIds) {
         final boolean expressions = plan.leafFields().stream().anyMatch(PlannedField::hasExpression);
         if (!expressions && plan.indexVariables().isEmpty()) {
-            return Sampled.NONE;
+            // Functions no expression calls are noted all the same.
+            final List<String> unused = PlanFunctions.unusedNotes(plan);
+            return unused.isEmpty()
+                    ? Sampled.NONE
+                    : new Sampled(null, unused, Map.of());
         }
         final List<String> records = new ArrayList<>();
         final List<String> unread = new ArrayList<>();
@@ -109,7 +114,7 @@ final class PlanSampleValues {
     /// @throws ToolRefusal as [#read] does.
     static Sampled of(final FieldPlan plan, final List<String> records, final List<String> unread) {
         final PlannedValues values = PlannedValues.of(plan, records);
-        final List<String> notes = new ArrayList<>();
+        final List<String> notes = new ArrayList<>(PlanFunctions.unusedNotes(plan));
         if (!unread.isEmpty()) {
             notes.add("Streams not read to show what the plan's expressions give: " + String.join(", ", unread));
         }

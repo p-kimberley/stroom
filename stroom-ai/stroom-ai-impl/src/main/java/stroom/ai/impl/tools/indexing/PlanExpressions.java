@@ -31,7 +31,8 @@ import java.util.regex.Pattern;
 /// An index plan's XPath expressions as functions: each field's value expression (one function for every field
 /// giving the same expression) and each index name variable. The indexing XSLT holds the functions and calls them
 /// ([#call(String, String)], [#variable(IndexVariable)]); the tools' checks evaluate the same functions on the sample
-/// ([PlannedValues], through [XsltExpressions]), so both give the same values.
+/// ([PlannedValues], through [XsltExpressions]), so both give the same values. The plan's own functions
+/// ([PlanFunction]), which the expressions may call, are written and compiled with them, first.
 public final class PlanExpressions {
 
     // What a function's name may not hold: anything but an NCName's letters, digits, '.', '-' and '_'.
@@ -40,9 +41,13 @@ public final class PlanExpressions {
     private final Map<String, Definition> byExpression = new LinkedHashMap<>();
     private final Map<String, String> saidOf = new LinkedHashMap<>();
     private final Map<String, Definition> byVariable = new LinkedHashMap<>();
+    private final List<PlanFunction> functions;
 
     private PlanExpressions(final FieldPlan plan) {
+        functions = plan.functions();
         final Set<String> taken = new HashSet<>();
+        // The plan's own functions' names are not the generated ones' (PlanFunction.RESERVED), but kept apart anyway.
+        functions.forEach(function -> taken.add(function.name()));
         for (final PlannedField field : plan.leafFields()) {
             if (field.hasExpression() && !byExpression.containsKey(field.expression())) {
                 final String name = unique("value-" + NOT_NAME.matcher(field.name()).replaceAll("-"), taken);
@@ -66,9 +71,14 @@ public final class PlanExpressions {
         return new PlanExpressions(plan);
     }
 
-    /// @return True if the plan has no expression (no function to write).
+    /// @return True if the plan has no expression and no function of its own (no function to write).
     public boolean isEmpty() {
-        return byExpression.isEmpty() && byVariable.isEmpty();
+        return byExpression.isEmpty() && byVariable.isEmpty() && functions.isEmpty();
+    }
+
+    /// @return The plan's own functions, as the evaluator compiles them, in the plan's order.
+    public List<XsltExpressions.Declared> declared() {
+        return functions.stream().map(PlanFunction::declared).toList();
     }
 
     /// @return Every function, the fields' first, in the plan's order.
@@ -114,6 +124,11 @@ public final class PlanExpressions {
     /// @return The functions as the indexing XSLT holds them, each after a comment saying what it gives.
     List<String> xslt() {
         final List<String> out = new ArrayList<>();
+        for (final PlanFunction function : functions) {
+            out.add("  <!--" + XsltComments.comment("The plan's function " + function.said() + ", which its "
+                                                    + "expressions call") + "-->");
+            out.add(XsltExpressions.function(function.declared(), "  "));
+        }
         for (final Definition definition : definitions()) {
             out.add("  <!--" + XsltComments.comment(saidOf.get(definition.name())) + "-->");
             out.add(XsltExpressions.function(definition, "  "));

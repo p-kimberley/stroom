@@ -16,16 +16,19 @@
 
 package stroom.mcp.impl.tools;
 
+import stroom.ai.impl.tools.ToolCall;
 import stroom.ai.impl.tools.ToolRefusal;
 import stroom.ai.impl.tools.indexing.FieldPlan;
 import stroom.ai.impl.tools.indexing.IndexVariable;
+import stroom.ai.impl.tools.indexing.PlanFunction;
+import stroom.ai.impl.tools.indexing.PlanFunctions;
 import stroom.ai.impl.tools.indexing.PlannedField;
 import stroom.ai.impl.tools.validation.XsltExpressions;
 
 import java.util.List;
 
-/// What draft_index_mapping's arguments say of a plan's constants, value expressions and index name variables, and
-/// the variables given checked against the plan's index name.
+/// What draft_index_mapping's arguments say of a plan's constants, value expressions, index name variables and
+/// functions, and the variables and functions given checked against the plan.
 final class IndexPlanArgs {
 
     /// What the index name is, variables and all.
@@ -56,24 +59,44 @@ final class IndexPlanArgs {
                                     + "name can't hold made '-'; otherwise (a constant, required) where they give "
                                     + "none. Names start with _ (not indexed). Only when the user asks for an index "
                                     + "name that varies by event.";
+    /// What a plan's own functions are, said where they are given.
+    static final String FUNCTIONS = "Only for logic several value or index_variables expressions share: functions "
+                                    + "they call as plan:<name>(...), e.g. {\"name\": \"type-code\", \"params\": "
+                                    + "[\"t\"], \"as\": \"xs:string?\", \"body\": \"replace($t, '@.*$', '')\"}: "
+                                    + "the body an XPath expression on $params, " + XsltExpressions.NO_HIGHER_ORDER
+                                    + ", no recursion.";
+    /// How changes= amends a plan's functions.
+    static final String FUNCTION_CHANGES = "functions: as fields, by name.";
 
     private IndexPlanArgs() {
         // Static only.
     }
 
-    /// The plan with the index name's variables given, refused where they don't fit its name.
+    /// The plan with the index name's variables and the functions a call gives, refused where they don't fit it.
     ///
-    /// @param plan      The plan drafted.
-    /// @param variables The variables given; none leaves the plan as it is.
+    /// @param plan The plan drafted.
+    /// @param call A draft_index_mapping call: its index variables and functions; either left out leaves the plan's
+    ///             own as they are (a redraft keeps the kept plan's).
     /// @return The plan with them.
-    /// @throws ToolRefusal if they don't fit its index name (or it has `{...}` with none given).
-    static FieldPlan withVariables(final FieldPlan plan, final List<IndexVariable> variables) {
-        final FieldPlan with = variables.isEmpty()
+    /// @throws ToolRefusal if one isn't valid, the variables don't fit the index name (or it has `{...}` with none
+    /// given), or the functions or the expressions calling them don't compile.
+    static FieldPlan withGiven(final FieldPlan plan, final ToolCall call) {
+        final List<IndexVariable> variables = IndexingArgs.indexVariables(call,
+                DraftIndexMappingTool.INDEX_VARIABLES_ARG);
+        final List<PlanFunction> functions = IndexingArgs.planFunctions(call, DraftIndexMappingTool.FUNCTIONS_ARG);
+        FieldPlan with = variables.isEmpty()
                 ? plan
                 : plan.withIndexVariables(variables);
+        with = functions.isEmpty()
+                ? with
+                : with.withFunctions(functions);
         final String wrong = with.variablesProblem();
         if (wrong != null) {
             throw new ToolRefusal(wrong + ". Nothing was kept.");
+        }
+        final String wrongFunctions = PlanFunctions.problem(with);
+        if (wrongFunctions != null) {
+            throw new ToolRefusal(wrongFunctions + ". Nothing was kept.");
         }
         return with;
     }

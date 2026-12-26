@@ -1,0 +1,147 @@
+{
+ "test": "crafted",
+ "plan": {
+  "backend": "elasticsearch",
+  "index_name": "acme-{_kind}-v1",
+  "time_field": "@timestamp",
+  "fields": [
+   {
+    "name": "StreamId",
+    "type": "id",
+    "source": "@StreamId",
+    "description": "",
+    "multiple": false
+   },
+   {
+    "name": "EventId",
+    "type": "id",
+    "source": "@EventId",
+    "description": "",
+    "multiple": false
+   },
+   {
+    "name": "@timestamp",
+    "type": "date",
+    "source": "EventTime/TimeCreated",
+    "description": "",
+    "multiple": false
+   },
+   {
+    "name": "user.name",
+    "type": "keyword",
+    "source": "EventSource/User/Id",
+    "description": "",
+    "multiple": false
+   },
+   {
+    "name": "user.domain",
+    "type": "keyword",
+    "source": "EventSource/User/Domain",
+    "description": "",
+    "multiple": false
+   },
+   {
+    "name": "source.ip",
+    "type": "ip",
+    "source": "EventSource/Client/IPAddress",
+    "description": "",
+    "multiple": false
+   },
+   {
+    "name": "source.port",
+    "type": "long",
+    "source": "EventSource/Client/Port",
+    "description": "",
+    "multiple": false
+   },
+   {
+    "name": "http.request.method",
+    "type": "keyword",
+    "source": "EventDetail/*/Resource/HTTPMethod",
+    "value": "plan:method(.)",
+    "description": "",
+    "multiple": false
+   },
+   {
+    "name": "http.request.body.bytes",
+    "type": "long",
+    "source": "EventDetail/*/Resource/InboundSize",
+    "description": "",
+    "multiple": false
+   },
+   {
+    "name": "event.outcome",
+    "type": "keyword",
+    "source": "EventDetail/*/Outcome/Success",
+    "value": "if (. = 'false') then 'failure' else 'success'",
+    "description": "",
+    "multiple": false
+   },
+   {
+    "name": "acme.ticket",
+    "type": "keyword",
+    "source": "EventDetail/Data[@Name='ticket']/@Value",
+    "description": "",
+    "multiple": false
+   },
+   {
+    "name": "acme.ports",
+    "type": "long",
+    "source": "EventDetail/Data[@Name=\"port\"]/@Value",
+    "description": "",
+    "multiple": true
+   },
+   {
+    "name": "message",
+    "type": "text",
+    "source": "EventDetail/Description",
+    "description": "",
+    "multiple": false
+   }
+  ],
+  "drop_when": [],
+  "discovery": null,
+  "imports": [],
+  "shared": [],
+  "subobjects": true,
+  "convention": "ecs",
+  "custom_namespaces": [
+   "acme"
+  ],
+  "style": {
+   "naming": "snake_case",
+   "variable_min_reads": 3,
+   "inline_map_max_keys": 3,
+   "function_min_uses": 2,
+   "data_values": "interpolated",
+   "data_entries": "function",
+   "data_run_min": 4,
+   "variables": "just_in_time",
+   "data_names": "as_given",
+   "layout": "modes"
+  },
+  "index_variables": [
+   {
+    "name": "_kind",
+    "cases": [
+     {
+      "when": "exists(EventDetail/*/Resource/HTTPMethod)",
+      "value": "plan:method(EventDetail/*/Resource/HTTPMethod)"
+     }
+    ],
+    "otherwise": "other"
+   }
+  ],
+  "functions": [
+   {
+    "name": "method",
+    "params": [
+     "m"
+    ],
+    "as": "xs:string?",
+    "body": "upper-case(normalize-space(string($m[1])))[. != '']"
+   }
+  ]
+ },
+ "version": "3.0"
+}

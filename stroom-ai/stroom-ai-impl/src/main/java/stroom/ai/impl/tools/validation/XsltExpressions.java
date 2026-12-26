@@ -39,9 +39,11 @@ import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.xml.transform.ErrorListener;
@@ -59,6 +61,9 @@ import javax.xml.transform.sax.SAXSource;
 /// higher-order functions. An expression calling a function that reads the environment or a resource
 /// ([XsltSafety#refused(String, Map)]), or one of Stroom's functions other than those evaluated here, is refused
 /// ([#refused(String)]).
+///
+/// A plan may define functions of its own ([Declared]), which its expressions call as `plan:<name>(...)`: they are
+/// compiled into the same stylesheet, before the generated ones, and written into the indexing XSLT the same way.
 public final class XsltExpressions {
 
     /// The prefix the functions are named with, in the indexing XSLT too.
@@ -74,6 +79,12 @@ public final class XsltExpressions {
 
     private static final Pattern STROOM_CALL = Pattern.compile("(?<![\\w.-])stroom:([\\w.-]+)\\s*\\(",
             Pattern.UNICODE_CHARACTER_CLASS);
+    private static final Pattern PLAN_CALL = Pattern.compile("(?<![\\w.:-])" + PREFIX + ":([\\w.-]+)\\s*\\(",
+            Pattern.UNICODE_CHARACTER_CLASS);
+    // An XPath string literal (a doubled quote inside one reads as two literals side by side, which is as good).
+    private static final Pattern LITERAL = Pattern.compile("'[^']*'|\"[^\"]*\"");
+    // The line the first function of a compiled stylesheet is on: the stylesheet element is the first.
+    private static final int FIRST_FUNCTION_LINE = 2;
     private static final Map<String, String> PREFIXES = Map.of("stroom", XsltSafety.STROOM, "xs", XS,
             PREFIX, NAMESPACE);
     // The error code of a regular expression that matches a zero-length string, which replace() and tokenize()
@@ -88,6 +99,13 @@ public final class XsltExpressions {
             return size() > REMEMBERED;
         }
     });
+    private static final Map<String, Map<String, String>> FUNCTIONS_CHECKED = Collections.synchronizedMap(
+            new LinkedHashMap<>() {
+                @Override
+                protected boolean removeEldestEntry(final Map.Entry<String, Map<String, String>> eldest) {
+                    return size() > REMEMBERED;
+                }
+            });
 
     private XsltExpressions() {
         // Static only.
@@ -104,6 +122,36 @@ public final class XsltExpressions {
                + "<xsl:param name=\"" + definition.param() + "\" as=\"item()\" />"
                + "<xsl:sequence select=\"" + escaped(definition.select()) + "\" />"
                + "</xsl:function>";
+    }
+
+    /// A plan's own function's xsl:function element, as the indexing XSLT holds it and [#compile] compiles it: each
+    /// parameter any sequence (`item()*`), the result its `as` (any sequence by default).
+    ///
+    /// @param declared The function.
+    /// @param indent   The element's indent.
+    /// @return Its text (one element, on one line: its parameters and its body).
+    public static String function(final Declared declared, final String indent) {
+        final StringBuilder out = new StringBuilder(indent).append("<xsl:function name=\"").append(PREFIX).append(':')
+                .append(declared.name()).append("\" as=\"").append(escaped(declared.asOrAny()))
+                .append("\" visibility=\"public\">");
+        declared.params().forEach(param -> out.append("<xsl:param name=\"").append(escaped(param))
+                .append("\" as=\"item()*\" />"));
+        return out.append("<xsl:sequence select=\"").append(escaped(declared.select())).append("\" />")
+                .append("</xsl:function>").toString();
+    }
+
+    /// @param expression An XPath expression, e.g. a field's value expression.
+    /// @return The local names of the plan's functions it calls (`plan:<name>(`), outside its string literals, in
+    /// the order first called; none for null.
+    public static Set<String> calls(final String expression) {
+        final Set<String> out = new LinkedHashSet<>();
+        if (expression != null) {
+            final Matcher matcher = PLAN_CALL.matcher(LITERAL.matcher(expression).replaceAll("''"));
+            while (matcher.find()) {
+                out.add(matcher.group(1));
+            }
+        }
+        return out;
     }
 
     /// The namespace declarations the functions' stylesheet needs beyond XSLT's own: the functions' prefix and
@@ -141,24 +189,46 @@ public final class XsltExpressions {
     /// regular expression that matches a zero-length string (refused by replace() and tokenize() whenever they
     /// run, so for every event). Remembered for the next ask.
     ///
+    /// An expression calling a plan's own function ([#calls(String)]) is only checked for refusal here: it compiles
+    /// only beside the plan's functions, which [#problem(String, String, String, List)] is given.
+    ///
     /// @param param      The parameter the expression reads, e.g. `value`.
     /// @param select     The function's body, reading the parameter.
     /// @param expression The expression as the plan gives it, for the refusal check.
     /// @return What is wrong, or null for nothing.
     public static String problem(final String param, final String select, final String expression) {
+        if (!calls(expression).isEmpty()) {
+            return refused(expression);
+        }
+        return problem(param, select, expression, List.of());
+    }
+
+    /// As [#problem(String, String, String)], the expression compiled beside the plan's own functions it may call
+    /// (which compile on their own: [#functionProblems(List)]).
+    ///
+    /// @param param      The parameter the expression reads, e.g. `value`.
+    /// @param select     The function's body, reading the parameter.
+    /// @param expression The expression as the plan gives it, for the refusal check.
+    /// @param declared   The plan's own functions.
+    /// @return What is wrong, or null for nothing.
+    public static String problem(final String param,
+                                 final String select,
+                                 final String expression,
+                                 final List<Declared> declared) {
         final String refused = refused(expression);
         if (refused != null) {
             return refused;
         }
-        final String key = param + "\n" + select;
-        final String known = CHECKED.get(key);
+        final StringBuilder key = new StringBuilder(param + "\n" + select);
+        declared.forEach(own -> key.append('\n').append(function(own, "")));
+        final String known = CHECKED.get(key.toString());
         if (known != null) {
             return known.isEmpty()
                     ? null
                     : known;
         }
         final Definition probe = new Definition("probe", param, select);
-        final Compiled compiled = compile(null, List.of(probe));
+        final Compiled compiled = compile(null, List.of(probe), declared);
         String found = compiled.ok()
                 ? null
                 : String.join("; ", compiled.errors());
@@ -176,8 +246,37 @@ public final class XsltExpressions {
                 throw new IllegalStateException(e.getMessage(), e);
             }
         }
-        CHECKED.put(key, Objects.requireNonNullElse(found, ""));
+        CHECKED.put(key.toString(), Objects.requireNonNullElse(found, ""));
         return found;
+    }
+
+    /// A plan's own functions' problems, found before any event is read: each refused ([#refused(String)]) or not
+    /// compiling (beside the others, which it may call), said by the function's name.
+    ///
+    /// @param declared The plan's own functions, each named once.
+    /// @return Each function's problems by its name (in the order given, a function without any left out); errors
+    /// that can't be put to one function are under "". Remembered for the next ask.
+    public static Map<String, String> functionProblems(final List<Declared> declared) {
+        final StringBuilder key = new StringBuilder();
+        declared.forEach(own -> key.append(function(own, "")).append('\n'));
+        return FUNCTIONS_CHECKED.computeIfAbsent(key.toString(),
+                k -> Collections.unmodifiableMap(uncachedProblems(declared)));
+    }
+
+    private static Map<String, String> uncachedProblems(final List<Declared> declared) {
+        final Map<String, String> out = new LinkedHashMap<>();
+        for (final Declared own : declared) {
+            final String refused = refused(own.select());
+            if (refused != null) {
+                out.put(own.name(), refused);
+            }
+        }
+        if (!out.isEmpty() || declared.isEmpty()) {
+            return out;
+        }
+        final Compiled compiled = compile(null, List.of(), declared);
+        compiled.errorsByFunction().forEach((name, errors) -> out.put(name, String.join("; ", errors)));
+        return out;
     }
 
     /// An Events record parsed for the functions to read: the functions compare element names by the processor's
@@ -208,6 +307,18 @@ public final class XsltExpressions {
     /// @param definitions      The functions, each named once.
     /// @return The compiled functions, or the errors compiling them.
     public static Compiled compile(final String defaultNamespace, final List<Definition> definitions) {
+        return compile(defaultNamespace, definitions, List.of());
+    }
+
+    /// Compiles functions into one stylesheet, a plan's own first.
+    ///
+    /// @param defaultNamespace The namespace unprefixed element names are in (the Events'), or null for none.
+    /// @param definitions      The generated functions, each named once.
+    /// @param declared         The plan's own functions, each named once, none named as a generated one.
+    /// @return The compiled functions, or the errors compiling them.
+    public static Compiled compile(final String defaultNamespace,
+                                   final List<Definition> definitions,
+                                   final List<Declared> declared) {
         final StringBuilder sheet = new StringBuilder("<xsl:stylesheet xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\""
                                                       + " xmlns:stroom=\"" + XsltSafety.STROOM + "\""
                                                       + declarations());
@@ -216,20 +327,29 @@ public final class XsltExpressions {
                     .append('"');
         }
         sheet.append(" version=\"3.0\">\n");
-        definitions.forEach(definition -> sheet.append(function(definition, "  ")).append('\n'));
+        // One function a line, so an error's line names its function.
+        final List<String> byLine = new ArrayList<>();
+        declared.forEach(own -> {
+            sheet.append(function(own, "  ")).append('\n');
+            byLine.add(own.name());
+        });
+        definitions.forEach(definition -> {
+            sheet.append(function(definition, "  ")).append('\n');
+            byLine.add(definition.name());
+        });
         sheet.append("</xsl:stylesheet>");
-        final Errors errors = new Errors();
+        final Errors errors = new Errors(byLine);
         try {
             final XsltCompiler compiler = PROCESSOR.newXsltCompiler();
             compiler.setErrorListener(errors);
             final XsltExecutable executable = compiler.compile(new SAXSource(LockedSaxon.reader(),
                     new InputSource(new StringReader(sheet.toString()))));
-            return new Compiled(executable, List.of());
+            return new Compiled(executable, List.of(), Map.of());
         } catch (final SaxonApiException | RuntimeException e) {
             if (errors.found.isEmpty()) {
-                errors.found.add(StroomXPath.explained(String.valueOf(e.getMessage()).strip()));
+                errors.add("", StroomXPath.explained(String.valueOf(e.getMessage()).strip()));
             }
-            return new Compiled(null, List.copyOf(errors.found));
+            return new Compiled(null, List.copyOf(errors.found), errors.byFunction);
         }
     }
 
@@ -271,21 +391,52 @@ public final class XsltExpressions {
 
     }
 
+    /// A function a plan defines itself, which its expressions call as `plan:<name>(...)`.
+    ///
+    /// @param name   Its local name (an NCName), e.g. `code`.
+    /// @param params Its parameters' names, each read in the body as `$<name>`, any sequence.
+    /// @param as     Its result's sequence type, e.g. `xs:string?`, or null for any sequence.
+    /// @param select Its body, an XPath expression reading the parameters.
+    public record Declared(String name, List<String> params, String as, String select) {
+
+        /// Fills in the defaults for nulls.
+        public Declared {
+            params = List.copyOf(Objects.requireNonNullElse(params, List.of()));
+        }
+
+        /// @return Its result's sequence type, `item()*` where none is given.
+        public String asOrAny() {
+            return as == null || as.isBlank()
+                    ? "item()*"
+                    : as;
+        }
+    }
+
     /// Functions compiled, or the errors compiling them.
     public static final class Compiled {
 
         private final XsltExecutable executable;
         private final List<String> errors;
+        private final Map<String, List<String>> errorsByFunction;
         private Xslt30Transformer transformer;
 
-        private Compiled(final XsltExecutable executable, final List<String> errors) {
+        private Compiled(final XsltExecutable executable,
+                         final List<String> errors,
+                         final Map<String, List<String>> errorsByFunction) {
             this.executable = executable;
             this.errors = errors;
+            this.errorsByFunction = errorsByFunction;
         }
 
         /// @return The errors compiling them, each its code and message; empty when they compiled.
         public List<String> errors() {
             return errors;
+        }
+
+        /// @return The errors compiling them by the function each is in (its local name; "" where Saxon doesn't
+        /// say), in the order found; empty when they compiled.
+        public Map<String, List<String>> errorsByFunction() {
+            return errorsByFunction;
         }
 
         /// @return True if they compiled.
@@ -305,6 +456,8 @@ public final class XsltExpressions {
             }
             if (transformer == null) {
                 transformer = executable.load30();
+                // A failure is thrown to the caller, which says it: Saxon's own listener would also print it.
+                transformer.setErrorListener(new Silent());
             }
             try {
                 final XdmValue result = transformer.callFunction(new QName(NAMESPACE, name), new XdmValue[]{value});
@@ -383,10 +536,35 @@ public final class XsltExpressions {
         }
     }
 
+    // Says nothing: a dynamic error is thrown to the caller, which says it.
+    private static final class Silent implements ErrorListener {
+
+        @Override
+        public void warning(final TransformerException exception) {
+            // Thrown to the caller where it matters.
+        }
+
+        @Override
+        public void error(final TransformerException exception) {
+            // Thrown to the caller.
+        }
+
+        @Override
+        public void fatalError(final TransformerException exception) {
+            // Thrown to the caller.
+        }
+    }
+
     // Collects Saxon's static errors, each its code and message.
     private static final class Errors implements ErrorListener {
 
         private final List<String> found = new ArrayList<>();
+        private final Map<String, List<String>> byFunction = new LinkedHashMap<>();
+        private final List<String> byLine;
+
+        private Errors(final List<String> byLine) {
+            this.byLine = byLine;
+        }
 
         @Override
         public void warning(final TransformerException exception) {
@@ -409,9 +587,25 @@ public final class XsltExpressions {
                     ? xPathException.getErrorCodeLocalPart() + " "
                     : "";
             final String message = StroomXPath.explained((code + exception.getMessage()).strip());
+            add(functionAt(exception), message);
+        }
+
+        private void add(final String function, final String message) {
             if (!found.contains(message)) {
                 found.add(message);
+                byFunction.computeIfAbsent(function, name -> new ArrayList<>()).add(message);
             }
+        }
+
+        // The function on the line the error is on, or "" where it isn't said.
+        private String functionAt(final TransformerException exception) {
+            final int line = exception.getLocator() == null
+                    ? -1
+                    : exception.getLocator().getLineNumber();
+            final int at = line - FIRST_FUNCTION_LINE;
+            return at >= 0 && at < byLine.size()
+                    ? byLine.get(at)
+                    : "";
         }
     }
 }

@@ -17,6 +17,7 @@
 package stroom.ai.impl.tools.validation;
 
 import stroom.ai.impl.tools.validation.XsltExpressions.Compiled;
+import stroom.ai.impl.tools.validation.XsltExpressions.Declared;
 import stroom.ai.impl.tools.validation.XsltExpressions.Definition;
 
 import net.sf.saxon.s9api.XdmAtomicValue;
@@ -24,6 +25,7 @@ import net.sf.saxon.s9api.XdmNode;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -92,6 +94,7 @@ class TestXsltExpressions {
                 .satisfies(e -> assertThat(((XsltExpressions.Failure) e).code()).isEqualTo("FORG0001"));
     }
 
+
     @Test
     void aFunctionReadsTheEventsElementsInTheirNamespace() throws Exception {
         final XdmNode event = XsltExpressions.parse("<Events xmlns=\"event-logging:3\"><Event><EventDetail>"
@@ -122,6 +125,74 @@ class TestXsltExpressions {
                            + "<xsl:param name=\"value\" as=\"item()\" />"
                            + "<xsl:sequence select=\"$value ! (if (. &lt; 'b') then '&amp;' else &quot;q&quot;)\" />"
                            + "</xsl:function>");
+    }
+
+    @Test
+    void aPlansOwnFunctionIsWrittenWithItsParametersAndType() {
+        assertThat(XsltExpressions.function(new Declared("part", List.of("t", "n"), "xs:string?",
+                "tokenize($t, '@')[$n] ! (if (. < 'b') then . else ())"), "  "))
+                .isEqualTo("  <xsl:function name=\"plan:part\" as=\"xs:string?\" visibility=\"public\">"
+                           + "<xsl:param name=\"t\" as=\"item()*\" /><xsl:param name=\"n\" as=\"item()*\" />"
+                           + "<xsl:sequence select=\"tokenize($t, '@')[$n] ! (if (. &lt; 'b') then . else ())\" />"
+                           + "</xsl:function>");
+        assertThat(XsltExpressions.function(new Declared("one", null, null, "1"), ""))
+                .contains("as=\"item()*\"").doesNotContain("xsl:param");
+    }
+
+    @Test
+    void theCallsOfAPlansFunctionsAreFoundOutsideStringLiterals() {
+        assertThat(XsltExpressions.calls("plan:part(., 1) || plan:log( . ) || plan:part(., 2)"))
+                .containsExactly("part", "log");
+        assertThat(XsltExpressions.calls("concat('plan:part(', \"plan:log(\")")).isEmpty();
+        assertThat(XsltExpressions.calls("myplan:part(.)")).isEmpty();
+        assertThat(XsltExpressions.calls("plan:value-event.code(.)")).containsExactly("value-event.code");
+        assertThat(XsltExpressions.calls(null)).isEmpty();
+    }
+
+    @Test
+    void generatedAndOwnFunctionsCompileTogetherAndCallEachOther() throws Exception {
+        final Compiled compiled = XsltExpressions.compile(null, List.of(new Definition("value", "value",
+                "plan:part($value, 2)")), List.of(new Declared("part", List.of("t", "n"), "xs:string?",
+                "tokenize(string($t), '@')[$n]")));
+
+        assertThat(compiled.ok()).as(String.valueOf(compiled.errors())).isTrue();
+        assertThat(compiled.evaluate("value", new XdmAtomicValue("4624@Security@1"))).containsExactly("Security");
+        assertThat(compiled.evaluate("value", new XdmAtomicValue("heartbeat"))).isEmpty();
+        // An own function's result type is checked as it runs.
+        final Compiled typed = XsltExpressions.compile(null, List.of(new Definition("value", "value",
+                "plan:two($value)")), List.of(new Declared("two", List.of("v"), "xs:string", "($v, $v)")));
+        assertThatThrownBy(() -> typed.evaluate("value", new XdmAtomicValue("x")))
+                .isInstanceOf(XsltExpressions.Failure.class);
+    }
+
+    @Test
+    void eachOwnFunctionsProblemsAreSaidByItsName() {
+        final Map<String, String> problems = XsltExpressions.functionProblems(List.of(
+                new Declared("good", List.of("a"), null, "upper-case($a)"),
+                new Declared("bad", List.of("a"), null, "concat($a, "),
+                new Declared("undeclared", List.of("a"), null, "string($b)")));
+
+        assertThat(problems).containsOnlyKeys("bad", "undeclared");
+        assertThat(problems.get("undeclared")).contains("XPST0008").contains("Variable b");
+        assertThat(XsltExpressions.functionProblems(List.of(new Declared("leak", List.of(), null,
+                "doc('x.xml')")))).containsOnlyKeys("leak");
+        assertThat(XsltExpressions.functionProblems(List.of())).isEmpty();
+    }
+
+    @Test
+    void anExpressionCallingAPlansFunctionIsCompiledBesideThem() {
+        final List<Declared> declared = List.of(new Declared("part", List.of("t", "n"), null,
+                "tokenize(string($t), '@')[$n]"));
+
+        // On its own, only refusal is checked: the function isn't there to compile against.
+        assertThat(problem("plan:part(., 1)")).isNull();
+        assertThat(problem("plan:part(doc('x'), 1)")).isNotNull();
+        assertThat(XsltExpressions.problem("value", "$value ! (plan:part(., 1))", "plan:part(., 1)", declared))
+                .isNull();
+        assertThat(XsltExpressions.problem("value", "$value ! (plan:part(.))", "plan:part(.)", declared))
+                .contains("XPST0017");
+        assertThat(XsltExpressions.problem("value", "$value ! (plan:nope(.))", "plan:nope(.)", declared))
+                .contains("XPST0017");
     }
 
     private static List<String> hex(final Compiled compiled, final String value) throws XsltExpressions.Failure {

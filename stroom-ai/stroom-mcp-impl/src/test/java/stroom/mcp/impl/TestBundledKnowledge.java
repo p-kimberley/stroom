@@ -71,7 +71,7 @@ class TestBundledKnowledge {
             "expected_paths", "raw_stream", "path_population", "sample_check", "fields_seen", "converter_type",
             "reference_data", "index_patterns", "event_types", "max_chars_per_stream", "max_parts_per_stream",
             "max_records", "ignore_warnings", "index_plan", "drop_when", "for_each", "mark_rules",
-            "reuse_existing_docs", "accept_parser_mismatch", "build_status", "index_dropped",
+            "reuse_existing_docs", "accept_parser_mismatch", "build_status", "index_dropped", "index_variables",
             // Named in Stroom's own tools' descriptions: an argument, a state and kinds of dashboard change.
             "test_feed", "index_template", "set_expression", "set_setting", "set_vis_settings",
             // Columns of a table gantt_chart reads.

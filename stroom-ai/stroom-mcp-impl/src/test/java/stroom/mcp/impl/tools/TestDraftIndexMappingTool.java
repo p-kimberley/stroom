@@ -164,6 +164,47 @@ class TestDraftIndexMappingTool {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void thePlansFunctionsAreTakenKeptAndCheckedWithTheExpressionsCallingThem() {
+        world.populated(ordered("EventTime/TimeCreated", 100, "EventDetail/TypeId", 100), Map.of());
+        Mockito.when(world.processing.feeds.streamReader.readRecords(anyLong(), anyLong(), anyInt(),
+                        Mockito.nullable(String.class), anyInt()))
+                .thenReturn(new Records(List.of(typeIdEvent("4624@Microsoft-Windows/Security@1"),
+                        typeIdEvent("7@Sysmon@2")),
+                        new Fetched("ACME", "Events", "", true, 2L, List.of(), List.of())));
+        final Map<String, Object> part = ordered("name", "part", "params", List.of("t", "n"), "as", "xs:string?",
+                "body", "tokenize(string($t), '@')[$n]");
+
+        final Map<String, Object> result = draft("windows-{_log}-v1", ordered("convention", "ecs", "without_example",
+                true, "extra_fields", List.of(ordered("name", "event.code", "type", "long", "source",
+                        "EventDetail/TypeId", "value", "plan:part(., 1)")),
+                "index_variables", List.of(ordered("name", "_log", "value", "plan:part(EventDetail/TypeId, 2)",
+                        "otherwise", "other")),
+                "functions", List.of(part)), agreeing());
+
+        assertThat((List<Map<String, Object>>) ((Map<String, Object>) result.get("plan")).get("functions"))
+                .containsExactly(part);
+        assertThat(result.get("index_names")).isEqualTo(Map.of("windows-microsoft-windows-security-v1", 1,
+                "windows-sysmon-v1", 1));
+
+        // A call the functions don't define, and a function that doesn't compile, are refused.
+        final ToolResult undefined = ShownFirst.execute(world.draftTool(), BuildToolCalls.call(
+                ToolName.DRAFT_INDEX_MAPPING.id(), ToolJson.dumps(ordered("backend", "elasticsearch", "index_name",
+                        "windows-v2", "events_stream_ids", List.of(1), "convention", "ecs", "without_example", true,
+                        "extra_fields", List.of(ordered("name", "event.code", "type", "long", "source",
+                                "EventDetail/TypeId", "value", "plan:nope(.)"))))), agreeing());
+        assertThat(undefined.isError()).isTrue();
+        assertThat(undefined.text()).contains("plan:nope()").contains("Nothing was kept");
+        final ToolResult broken = ShownFirst.execute(world.draftTool(), BuildToolCalls.call(
+                ToolName.DRAFT_INDEX_MAPPING.id(), ToolJson.dumps(ordered("backend", "elasticsearch", "index_name",
+                        "windows-v3", "events_stream_ids", List.of(1), "convention", "ecs", "without_example", true,
+                        "functions", List.of(ordered("name", "bad", "params", List.of("a"), "body",
+                                "concat($a, "))))), agreeing());
+        assertThat(broken.isError()).isTrue();
+        assertThat(broken.text()).contains("function plan:bad($a) doesn't compile");
+    }
+
+    @Test
     void anIndexNameVariableWithoutItsDefinitionAndTheOldTransformAreRefused() {
         world.populated(ordered("EventTime/TimeCreated", 100, "EventDetail/TypeId", 100), Map.of());
 

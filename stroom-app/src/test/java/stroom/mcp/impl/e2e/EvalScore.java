@@ -195,6 +195,8 @@ final class EvalScore {
     // The key a mapped field's dotted name is kept under ([#mappedFields]), and the prefix of an index setting.
     private static final String FIELD_NAME = "name";
     private static final String INDEX_PREFIX = "index.";
+    // What an expected index name or pattern holds in place of the index the user gave the build.
+    private static final String INDEX_PLACEHOLDER = "<INDEX>";
 
     private final String caseId;
     private final List<String> problems = new ArrayList<>();
@@ -1955,9 +1957,37 @@ final class EvalScore {
         scoreElasticIndex(evalCase, indexName, indexDocs, agreedTemplates, calls, Map.of());
     }
 
+    /// As [#scoreElasticIndex(Map, String, List, List, List, Map, IndexContents)] with nothing read from the indices
+    /// themselves.
+    ///
+    /// @param evalCase        The case.
+    /// @param indexName       The Elasticsearch index the user gave the build.
+    /// @param indexDocs       The build's index docs: each its `type`, `name` and, an Elastic Index doc, its
+    ///                        `index_name` and `time_field`.
+    /// @param agreedTemplates The agreed templates kept with the build's pipelines: each its `index` and
+    ///                        `dev_tools`.
+    /// @param calls           The build's calls, in the order made.
+    /// @param documents       The documents of the index holding each value of expected `documents`, by field and
+    ///                        value.
+    void scoreElasticIndex(final Map<String, Object> evalCase,
+                           final String indexName,
+                           final List<Map<String, Object>> indexDocs,
+                           final List<Map<String, Object>> agreedTemplates,
+                           final List<Call> calls,
+                           final Map<String, Map<String, Long>> documents) {
+        scoreElasticIndex(evalCase, indexName, indexDocs, agreedTemplates, calls, documents, IndexContents.NONE);
+    }
+
     /// Scores an Elasticsearch build's index and its index template as [#scoreElasticIndex(Map, String, List, List,
     /// List)] says, and also, where the case gives them:
     ///
+    /// - `index_pattern`: the index name holds variables set per event (`<INDEX>-{_suffix}`), so the Elastic Index
+    ///   doc names this pattern (`<INDEX>-*`, its `<INDEX>` the index the user gave) in place of the index itself,
+    ///   and the time field is that doc's;
+    /// - `documents_by_index`: each concrete index (its `<INDEX>` the index the user gave) holds exactly so many
+    ///   documents, and no other index the pattern matches (else the index name followed by anything) holds any;
+    /// - `field_values`: for each field (dotted), the distinct values the documents hold, read from their sources,
+    ///   are exactly these (e.g. URLs lower-cased by a value expression, or the number taken from a compound code);
     /// - `time_field`: the time field of the Elastic Index doc naming the index;
     /// - `documents`: for each field, every value given is held by some document of the index (`UserId` the actor's
     ///   values, so a recipient's taking the name shows); a field given as `<object>.*` is any field under the
@@ -1978,20 +2008,27 @@ final class EvalScore {
     /// @param calls           The build's calls, in the order made.
     /// @param documents       The documents of the index holding each value of expected `documents`, by field and
     ///                        value.
+    /// @param contents        What the indices hold, read from Elasticsearch: each concrete index's documents and
+    ///                        each field's values of expected `field_values`.
     void scoreElasticIndex(final Map<String, Object> evalCase,
                            final String indexName,
                            final List<Map<String, Object>> indexDocs,
                            final List<Map<String, Object>> agreedTemplates,
                            final List<Call> calls,
-                           final Map<String, Map<String, Long>> documents) {
+                           final Map<String, Map<String, Long>> documents,
+                           final IndexContents contents) {
         final Map<String, Object> expected = maps(maps(evalCase.get("expected")).get("elastic_index"));
         if (expected.isEmpty()) {
             return;
         }
+        // The name the Elastic Index doc gives: the pattern of an index name with variables, else the index itself.
+        final String docIndex = expected.get("index_pattern") instanceof final String pattern
+                ? pattern.replace(INDEX_PLACEHOLDER, indexName)
+                : indexName;
         if (expected.get("time_field") != null) {
             final List<Object> times = indexDocs.stream()
                     .filter(doc -> ElasticIndexDoc.TYPE.equals(doc.get("type"))
-                                   && indexName.equals(doc.get("index_name")))
+                                   && docIndex.equals(doc.get("index_name")))
                     .map(doc -> doc.get("time_field"))
                     .toList();
             indexCheck("time field", times.contains(expected.get("time_field")), "the Elastic Index doc's time "
@@ -2005,12 +2042,15 @@ final class EvalScore {
             indexCheck("documents hold " + field, missing.isEmpty(), "no document of the index holds " + field
                                                                      + " " + missing);
         });
+        scoreDocumentsByIndex(maps(expected.get("documents_by_index")), indexName, contents.documentsByIndex());
+        maps(expected.get("field_values")).forEach((field, values) -> scoreFieldValues(field, strings(values),
+                contents.fieldValues().get(field)));
         final List<Object> named = indexDocs.stream()
                 .filter(doc -> ElasticIndexDoc.TYPE.equals(doc.get("type")))
                 .map(doc -> doc.get("index_name"))
                 .toList();
-        indexCheck("elastic index doc", named.contains(indexName), "no Elastic Index doc in the build names index '"
-                                                                    + indexName + "' (they name " + named + ")");
+        indexCheck("elastic index doc", named.contains(docIndex), "no Elastic Index doc in the build names index '"
+                                                                   + docIndex + "' (they name " + named + ")");
         final List<Object> lucene = indexDocs.stream()
                 .filter(doc -> LuceneIndexDoc.TYPE.equals(doc.get("type")))
                 .map(doc -> doc.get("name"))
@@ -2020,7 +2060,7 @@ final class EvalScore {
             scoreOwnTemplate(indexName, agreedTemplates, calls);
         }
         if (expected.get("committed_as") instanceof final String theirs) {
-            scoreCommittedAs(indexName, agreedTemplates, theirs.replace("<INDEX>", indexName));
+            scoreCommittedAs(indexName, agreedTemplates, theirs.replace(INDEX_PLACEHOLDER, indexName));
         }
         final Map<String, Object> template = maps(expected.get("template"));
         if (template.isEmpty()) {
@@ -2110,6 +2150,70 @@ final class EvalScore {
                     .filter(name -> name.equals(absent) || name.startsWith(absent + "."))
                     .toList();
             indexCheck("no " + absent, found.isEmpty(), "the template maps " + found);
+        }
+    }
+
+    // documents_by_index: each concrete index holds exactly the documents expected of it, and no other index counted
+    // holds any.
+    private void scoreDocumentsByIndex(final Map<String, Object> expected,
+                                       final String indexName,
+                                       final Map<String, Long> counted) {
+        if (expected.isEmpty()) {
+            return;
+        }
+        final Map<String, Long> elsewhere = new TreeMap<>(counted);
+        expected.forEach((index, count) -> {
+            final String name = index.replace(INDEX_PLACEHOLDER, indexName);
+            final long wanted = ((Number) count).longValue();
+            final long held = counted.getOrDefault(name, 0L);
+            elsewhere.remove(name);
+            indexCheck("documents in " + name, held == wanted, "index '" + name + "' holds " + held
+                                                               + " document(s), expected " + wanted);
+        });
+        elsewhere.values().removeIf(count -> count == 0);
+        indexCheck("no documents elsewhere", elsewhere.isEmpty(), "indices the case doesn't expect hold documents: "
+                                                                  + elsewhere);
+    }
+
+    // field_values: the distinct values the documents hold for the field are exactly those expected.
+    private void scoreFieldValues(final String field, final List<String> wanted, final Set<String> held) {
+        final Set<String> values = held == null
+                ? Set.of()
+                : new TreeSet<>(held);
+        final Set<String> expected = new TreeSet<>(wanted);
+        indexCheck("values of " + field, values.equals(expected), "the documents hold " + field + " " + values
+                                                                  + ", expected exactly " + expected);
+    }
+
+    /// The values a document's source holds for a field, by its dotted name: through objects, keys named with dots
+    /// and arrays alike, as Elasticsearch reads the field from the source (`url.original` of
+    /// `{"url": {"original": ...}}` or of `{"url.original": ...}`); an object at the name is no value.
+    ///
+    /// @param source The document's source, or a part of it.
+    /// @param field  The field's dotted name.
+    /// @return Its values as text, in the order held; none where it holds none.
+    static List<String> sourceValues(final Object source, final String field) {
+        final List<String> values = new ArrayList<>();
+        collectSourceValues(source, field, values);
+        return values;
+    }
+
+    private static void collectSourceValues(final Object node, final String rest, final List<String> into) {
+        if (node instanceof final List<?> items) {
+            items.forEach(item -> collectSourceValues(item, rest, into));
+        } else if (rest.isEmpty()) {
+            if (node != null && !(node instanceof Map<?, ?>)) {
+                into.add(String.valueOf(node));
+            }
+        } else if (node instanceof final Map<?, ?> object) {
+            object.forEach((key, value) -> {
+                final String name = String.valueOf(key);
+                if (rest.equals(name)) {
+                    collectSourceValues(value, "", into);
+                } else if (rest.startsWith(name + ".")) {
+                    collectSourceValues(value, rest.substring(name.length() + 1), into);
+                }
+            });
         }
     }
 
@@ -5143,6 +5247,23 @@ final class EvalScore {
     /// @param error     Whether it answered with an error.
     record Call(String tool, String arguments, String result, boolean error) {
 
+    }
+
+    /// What an Elasticsearch build's indices hold, read from the cluster, as [#scoreElasticIndex(Map, String, List,
+    /// List, List, Map, IndexContents)] scores it.
+    ///
+    /// @param documentsByIndex Each concrete index the build's index name or pattern matches, with its documents.
+    /// @param fieldValues      For each field the case expects values of, the distinct values the documents hold.
+    record IndexContents(Map<String, Long> documentsByIndex, Map<String, Set<String>> fieldValues) {
+
+        /// Nothing read.
+        static final IndexContents NONE = new IndexContents(Map.of(), Map.of());
+
+        /// Copies the maps.
+        IndexContents {
+            documentsByIndex = Map.copyOf(documentsByIndex);
+            fieldValues = Map.copyOf(fieldValues);
+        }
     }
 
     /// A raw stream's latest Events stream, as [#scoreNewVersion] reads it.

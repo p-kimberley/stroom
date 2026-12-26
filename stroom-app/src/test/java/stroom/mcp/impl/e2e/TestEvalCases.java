@@ -20,6 +20,7 @@ import stroom.ai.impl.EvalChat;
 import stroom.ai.impl.tools.generation.DataNames;
 import stroom.ai.impl.tools.indexing.IndexTemplates;
 import stroom.ai.impl.tools.indexing.TemplateMappings;
+import stroom.util.json.JsonUtil;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -33,6 +34,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -269,9 +271,19 @@ class TestEvalCases {
                 .toList();
         assertThat(elastic).containsExactly("153_jsonl_mft_elastic_example_template",
                 "162_jsonl_mft_elastic_own_committed_template", "171_jsonl_mail_relay_flat_template_objects",
-                "172_jsonl_mft_elastic_hand_committed_templates");
+                "172_jsonl_mft_elastic_hand_committed_templates", "173_jsonl_windows_elastic_index_variables");
         for (final String id : elastic) {
             final Map<String, Object> evalCase = EvalCases.load(id);
+            // Every case's index name and its variables agree with what it expects.
+            EvalCases.checkIndexVariables(evalCase);
+            if (Boolean.TRUE.equals(EvalCases.elasticIndex(evalCase).get("template_from_plan"))) {
+                // No example, no template of the user's own: the template is built from the field plan alone.
+                assertThat(EvalCases.exampleIndexTemplate(evalCase)).as(id).isNull();
+                assertThat(EvalCases.ownIndexTemplate(evalCase, "eval-173")).as(id).isNull();
+                assertThat(EvalCases.handCommittedTemplates(evalCase, "eval-173")).as(id).isEmpty();
+                assertThat(EvalCases.elasticIndex(evalCase)).as(id).containsKeys("naming_choice", "convention");
+                continue;
+            }
             final List<String> hand = EvalCases.handCommittedTemplates(evalCase, "eval-172");
             if (!hand.isEmpty()) {
                 // The cluster admin's own: a component template, then index templates composing it, each covering
@@ -331,6 +343,85 @@ class TestEvalCases {
         assertThat(EvalCases.exampleIndexTemplate(Map.of("example_index_template", " "))).isNull();
         assertThat(EvalCases.ownIndexTemplate(Map.of(), "eval-1")).isNull();
         assertThat(EvalCases.elasticIndex(Map.of())).isEmpty();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void theIndexVariablesCasesExpectationsAreItsSamplesOwn() {
+        final Map<String, Object> evalCase = EvalCases.load("173_jsonl_windows_elastic_index_variables");
+        final Map<String, Object> expected = EvalCases.map(EvalCases.map(evalCase.get("expected"))
+                .get("elastic_index"));
+        final List<Map<String, Object>> records = ((String) evalCase.get("sample")).lines()
+                .map(line -> (Map<String, Object>) JsonUtil.readValue(line, Map.class))
+                .toList();
+        final List<String> codes = records.stream().map(record -> (String) record.get("event_code")).toList();
+        final long powerShell = codes.stream().filter(code -> code.endsWith("@Microsoft-Windows-PowerShell")).count();
+
+        // The index named per event: the PowerShell events in -rs, the rest in -std, the doc naming the pattern.
+        assertThat(EvalCases.referenceIndexName(evalCase, "eval-173")).isEqualTo("eval-173-{_suffix}");
+        assertThat(EvalCases.indexPattern(EvalCases.referenceIndexName(evalCase, "eval-173")))
+                .isEqualTo("eval-173-*");
+        assertThat(expected).containsEntry("index_pattern", "<INDEX>-*");
+        assertThat(EvalCases.map(expected.get("documents_by_index"))).isEqualTo(Map.of("<INDEX>-rs",
+                (int) powerShell, "<INDEX>-std", records.size() - (int) powerShell));
+        assertThat(powerShell).isPositive().isLessThan(records.size());
+        // The URLs as the documents hold them: lower-cased, though the sample's are in mixed case.
+        final List<String> urls = records.stream()
+                .map(record -> (String) record.get("url"))
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        assertThat(urls).allSatisfy(url -> assertThat(url).isNotEqualTo(url.toLowerCase(Locale.ROOT)));
+        assertThat(EvalCases.strings(EvalCases.map(expected.get("field_values")).get("url.original")))
+                .containsExactlyInAnyOrderElementsOf(urls.stream().map(url -> url.toLowerCase(Locale.ROOT))
+                        .toList());
+        // event.code: the number before each event_code's @.
+        assertThat(EvalCases.strings(EvalCases.map(expected.get("field_values")).get("event.code")))
+                .containsExactlyInAnyOrderElementsOf(codes.stream().map(code -> code.substring(0,
+                        code.indexOf('@'))).distinct().toList());
+    }
+
+    @Test
+    void anIndexNameWithVariablesMustAgreeWithItsDefinitionsAndExpectations() {
+        final Map<String, Object> variable = Map.of("name", "_suffix", "otherwise", "std");
+        final Map<String, Object> expected = Map.of("records", 3, "elastic_index", Map.of("index_pattern",
+                "<INDEX>-*", "documents_by_index", Map.of("<INDEX>-rs", 1, "<INDEX>-std", 2)));
+
+        // Agreeing, and a case with no variables at all.
+        EvalCases.checkIndexVariables(indexCase("<INDEX>-{_suffix}", List.of(variable), expected));
+        EvalCases.checkIndexVariables(Map.of("reference", Map.of("elastic_index", Map.of())));
+
+        assertThatThrownBy(() -> EvalCases.checkIndexVariables(indexCase("windows-{_suffix}", List.of(variable),
+                expected))).hasMessageContaining("doesn't hold <INDEX>");
+        assertThatThrownBy(() -> EvalCases.checkIndexVariables(indexCase("<INDEX>-{_suffix}", List.of(),
+                expected))).hasMessageContaining("uses variables [_suffix] but index_variables defines []");
+        assertThatThrownBy(() -> EvalCases.checkIndexVariables(indexCase("<INDEX>-{_suffix}", List.of(variable,
+                variable), expected))).hasMessageContaining("index variable _suffix is defined twice");
+        assertThatThrownBy(() -> EvalCases.checkIndexVariables(indexCase("<INDEX>-{_suffix}", List.of(Map.of(
+                "name", "_suffix", "otherwise", " ")), expected))).hasMessageContaining("has no otherwise");
+        assertThatThrownBy(() -> EvalCases.checkIndexVariables(indexCase("<INDEX>-{_suffix}", List.of(variable),
+                Map.of("records", 3, "elastic_index", Map.of("index_pattern", "<INDEX>*")))))
+                .hasMessageContaining("expected index_pattern <INDEX>*, but the reference's index_name "
+                                      + "'<INDEX>-{_suffix}' gives '<INDEX>-*'");
+        assertThatThrownBy(() -> EvalCases.checkIndexVariables(indexCase("<INDEX>", List.of(),
+                Map.of("records", 3, "elastic_index", Map.of("index_pattern", "<INDEX>-*")))))
+                .hasMessageContaining("gives none");
+        assertThatThrownBy(() -> EvalCases.checkIndexVariables(indexCase("<INDEX>-{_suffix}", List.of(variable),
+                Map.of("records", 3, "elastic_index", Map.of("index_pattern", "<INDEX>-*", "documents_by_index",
+                        Map.of("other-rs", 3))))))
+                .hasMessageContaining("documents_by_index names 'other-rs', which '<INDEX>-*' doesn't match");
+        assertThatThrownBy(() -> EvalCases.checkIndexVariables(indexCase("<INDEX>-{_suffix}", List.of(variable),
+                Map.of("records", 4, "elastic_index", Map.of("index_pattern", "<INDEX>-*", "documents_by_index",
+                        Map.of("<INDEX>-rs", 1, "<INDEX>-std", 2))))))
+                .hasMessageContaining("documents_by_index adds up to 3 documents, not the 4 records expected");
+    }
+
+    // A build case indexing into Elasticsearch under the index name and variables given, expecting what is given.
+    private static Map<String, Object> indexCase(final String indexName,
+                                                 final List<Map<String, Object>> variables,
+                                                 final Map<String, Object> expected) {
+        return Map.of("id", "c", "expected", expected, "reference", Map.of("elastic_index", Map.of("index_name",
+                indexName, "index_variables", variables)));
     }
 
     @Test

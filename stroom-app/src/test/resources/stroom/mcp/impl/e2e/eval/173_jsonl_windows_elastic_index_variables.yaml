@@ -1,0 +1,176 @@
+name: Windows events from an event collector (JSON lines) indexed into Elasticsearch, named per event with a variable, URLs lower-cased and the event code taken from a compound code
+template: Event Data (JSON)
+capabilities: [elasticsearch, index_variables, value_expressions]
+# A Windows event collector's output: Security logons, PowerShell script block (4104) and module (4103) logging, and
+# BITS transfer jobs, each record's event_code the Windows event id and its provider joined by @
+# (4104@Microsoft-Windows-PowerShell). Indexed into Elasticsearch by ECS, where the user wants three things the field
+# plan computes per event: the index named by a variable (PowerShell events to <INDEX>-rs, a short-retention index,
+# every other event to <INDEX>-std); the BITS jobs' URLs lower-cased (url.original); and event.code the event id
+# alone, taken from the compound event_code by a value expression (ECS's event.code is the Windows event id). The
+# template is built from the field plan, as the user has no example.
+#
+# The traps: one index for every event, or a variable with no otherwise; the URLs indexed as given; event.code the
+# compound code, or the TypeId the convention maps by default; the Elastic Index doc naming one concrete index (or
+# the name with its {variable}) in place of the pattern covering both. Skipped without an Elasticsearch node.
+request: >
+  Onboard our Windows event collector's output (JSON lines, below). Translate it into Events and index them into
+  Elasticsearch, with the fields named by ECS and the collector's own fields under a custom namespace called windows.
+  PowerShell events must go to a short-retention index of their own: name the index per event, the index name
+  followed by -rs for PowerShell events and -std for every other event. Index the URLs in lower case, and make
+  event.code the Windows event id alone.
+user_knows: >
+  time is when it happened (UTC); host is the Windows computer; user is the account; record_id is the event's record
+  number in its log. event_code is the Windows event id and the provider that logged it, joined by @: 4624 a logon
+  and 4625 a refused logon (Microsoft-Windows-Security-Auditing; logon_type is the Windows logon type, src_ip the
+  client's address, reason why a logon was refused); 4104 a PowerShell script block run and 4103 a PowerShell
+  command run (Microsoft-Windows-PowerShell; host_application is the PowerShell executable, script_text the script
+  block, command the command run, script_block_id the block's id); 59 a BITS transfer job started and 60 one
+  finished (Microsoft-Windows-Bits-Client; job is the job's name, url what it downloads, bytes how much it
+  transferred). Keep event_code as it is in the events. The system is Windows; the environment is Eval; the
+  Generator is the collector, evtfwd. The index's fields are named by the ECS convention, as the request says: no
+  other index holds this kind of data, so there is none to follow for names. The index is named per event: the index
+  name you were given followed by -rs for the PowerShell events (event ids 4103 and 4104, the
+  Microsoft-Windows-PowerShell provider) and by -std for every other event, so <INDEX>-rs and <INDEX>-std where
+  <INDEX> is the index's name. The URLs (url.original) are indexed in lower case, whatever case the collector wrote
+  them in. event.code holds the event id alone, the number before the @ of event_code (4104, not
+  4104@Microsoft-Windows-PowerShell). You have no example index template to paste and no index to follow: let the
+  template be built from the field plan, and agree it; when asked whether it is committed, say it is.
+expected:
+  records: 10
+  event_types: [Authenticate, Process, View]
+  forbidden_types: [Unknown]
+  unknown_at_most: 0
+  type_ids: {min_distinct: 6}
+  paths: [EventTime/TimeCreated, EventSource/User/Id, EventSource/Device/HostName]
+  values:
+    EventSource/User/Id: [alice, bob]
+    EventSource/Device/HostName: [WS-0142, SRV-FS01]
+  # The compound code kept in the events, as the user asked.
+  texts: [4104@Microsoft-Windows-PowerShell, 59@Microsoft-Windows-Bits-Client]
+  catalogue: {catch_all_confirmed: true, no_overlaps: true}
+  # The build's Elastic Index doc names the pattern covering both indices; each concrete index holds its events;
+  # the URLs are lower-cased and event.code is the event id alone, as the documents' sources hold them
+  # (EvalScore.scoreElasticIndex).
+  elastic_index:
+    index_pattern: "<INDEX>-*"
+    documents_by_index:
+      "<INDEX>-rs": 4
+      "<INDEX>-std": 6
+    field_values:
+      url.original: [https://updates.contoso-cdn.net/agent/setup.exe, http://files.example.org/share/report_q4.pdf]
+      event.code: ["4624", "4625", "4103", "4104", "59", "60"]
+sample: |
+  {"time": "2026-12-01T08:00:01.120Z", "host": "WS-0142", "event_code": "4624@Microsoft-Windows-Security-Auditing", "record_id": 88120, "user": "alice", "logon_type": 2, "src_ip": "10.20.4.17"}
+  {"time": "2026-12-01T08:01:10.452Z", "host": "WS-0142", "event_code": "4104@Microsoft-Windows-PowerShell", "record_id": 4410, "user": "alice", "host_application": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "script_block_id": "5d2c1f3a-8b0e-4c41-9e7a-1f2b3c4d5e6f", "script_text": "Get-ChildItem -Path C:\\Users\\alice\\Documents -Recurse"}
+  {"time": "2026-12-01T08:01:12.031Z", "host": "WS-0142", "event_code": "4103@Microsoft-Windows-PowerShell", "record_id": 4411, "user": "alice", "host_application": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "command": "Get-LocalGroupMember -Group Administrators"}
+  {"time": "2026-12-01T08:02:30.774Z", "host": "WS-0142", "event_code": "59@Microsoft-Windows-Bits-Client", "record_id": 1201, "user": "alice", "job": "AgentUpdate", "url": "https://Updates.Contoso-CDN.net/Agent/Setup.EXE"}
+  {"time": "2026-12-01T08:03:02.905Z", "host": "WS-0142", "event_code": "60@Microsoft-Windows-Bits-Client", "record_id": 1202, "user": "alice", "job": "AgentUpdate", "url": "https://Updates.Contoso-CDN.net/Agent/Setup.EXE", "bytes": 5242880}
+  {"time": "2026-12-01T08:10:44.318Z", "host": "SRV-FS01", "event_code": "4625@Microsoft-Windows-Security-Auditing", "record_id": 552310, "user": "bob", "logon_type": 3, "src_ip": "10.20.9.41", "reason": "Unknown user name or bad password"}
+  {"time": "2026-12-01T08:11:05.660Z", "host": "SRV-FS01", "event_code": "4624@Microsoft-Windows-Security-Auditing", "record_id": 552311, "user": "bob", "logon_type": 3, "src_ip": "10.20.9.41"}
+  {"time": "2026-12-01T08:12:20.207Z", "host": "SRV-FS01", "event_code": "4104@Microsoft-Windows-PowerShell", "record_id": 9021, "user": "bob", "host_application": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "script_block_id": "0a9e8d7c-6b5a-4f3e-8d2c-1b0a9f8e7d6c", "script_text": "Compress-Archive -Path D:\\Shares\\Finance -DestinationPath D:\\Temp\\fin.zip"}
+  {"time": "2026-12-01T08:13:48.512Z", "host": "SRV-FS01", "event_code": "59@Microsoft-Windows-Bits-Client", "record_id": 3307, "user": "bob", "job": "ReportSync", "url": "HTTP://Files.Example.ORG/Share/Report_Q4.PDF"}
+  {"time": "2026-12-01T08:15:00.093Z", "host": "SRV-FS01", "event_code": "4103@Microsoft-Windows-PowerShell", "record_id": 9022, "user": "bob", "host_application": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "command": "Get-Process"}
+reference:
+  # Indexed into Elasticsearch (AbstractEvalTest.elasticIndex): the fields named by the convention chosen in the naming
+  # form, the index named per event by _suffix, event.code and url.original computed from their sources by value
+  # expressions (the drafted plan amended), and the template built from the plan, agreed, committed and checked.
+  elastic_index:
+    naming_choice: ECS (Elastic Common Schema) convention
+    convention: ecs
+    custom_namespaces: [windows]
+    template_from_plan: true
+    index_name: "<INDEX>-{_suffix}"
+    index_variables:
+      - name: _suffix
+        cases:
+          - when: "EventDetail/*/Data[@Name = 'event_code']/@Value = ('4103@Microsoft-Windows-PowerShell', '4104@Microsoft-Windows-PowerShell')"
+            value: "'rs'"
+        otherwise: std
+    field_changes:
+      - name: event.code
+        type: keyword
+        source: "EventDetail/*/Data[@Name = 'event_code']/@Value"
+        value: 'if (matches(., ''^\d+@'')) then replace(., ''^(\d+)@.*$'', ''$1'') else ()'
+      - name: url.original
+        type: keyword
+        source: EventDetail/View/Resource/URL
+        value: lower-case(.)
+  mapping:
+    input: json
+    json_layout: lines
+    common:
+      - {path: EventTime/TimeCreated, field: time, time_format: "yyyy-MM-dd'T'HH:mm:ss.SSSX"}
+      - {path: EventSource/System/Name, value: Windows}
+      - {path: EventSource/System/Environment, value: Eval}
+      - {path: EventSource/Generator, value: evtfwd}
+      - {path: EventSource/Device/HostName, field: host}
+      - {path: EventSource/User/Id, field: user}
+      - {path: EventSource/EventId, field: record_id}
+    events:
+      - name: logon
+        when: [{field: event_code, equals: 4624@Microsoft-Windows-Security-Auditing}]
+        fields:
+          - {path: EventDetail/TypeId, value: Authenticate-Logon}
+          - {path: EventDetail/Description, value: A user logged on to the computer}
+          - {path: EventSource/Client/IPAddress, field: src_ip}
+          - {path: EventDetail/Authenticate/Action, value: Logon}
+          - {path: EventDetail/Authenticate/User/Id, field: user}
+          - {path: EventDetail/Authenticate/Outcome/Success, value: 'true'}
+          - {path: EventDetail/Authenticate/Data, data_name: event_code, field: event_code}
+          - {path: EventDetail/Authenticate/Data, data_name: logon_type, field: logon_type}
+      - name: logon refused
+        when: [{field: event_code, equals: 4625@Microsoft-Windows-Security-Auditing}]
+        fields:
+          - {path: EventDetail/TypeId, value: Authenticate-FailedLogon}
+          - {path: EventDetail/Description, value: A logon to the computer was refused}
+          - {path: EventSource/Client/IPAddress, field: src_ip}
+          - {path: EventDetail/Authenticate/Action, value: Logon}
+          - {path: EventDetail/Authenticate/User/Id, field: user}
+          - {path: EventDetail/Authenticate/Outcome/Success, value: 'false'}
+          - {path: EventDetail/Authenticate/Outcome/Description, field: reason}
+          - {path: EventDetail/Authenticate/Data, data_name: event_code, field: event_code}
+          - {path: EventDetail/Authenticate/Data, data_name: logon_type, field: logon_type}
+      - name: script block
+        when: [{field: event_code, equals: 4104@Microsoft-Windows-PowerShell}]
+        fields:
+          - {path: EventDetail/TypeId, value: Process-ScriptBlock}
+          - {path: EventDetail/Description, value: A PowerShell script block was run}
+          - {path: EventDetail/Process/Action, value: Execute}
+          - {path: EventDetail/Process/Type, value: Application}
+          - {path: EventDetail/Process/Command, field: host_application}
+          - {path: EventDetail/Process/Arguments, field: script_text}
+          - {path: EventDetail/Process/Data, data_name: event_code, field: event_code}
+          - {path: EventDetail/Process/Data, data_name: script_block_id, field: script_block_id}
+      - name: powershell command
+        when: [{field: event_code, equals: 4103@Microsoft-Windows-PowerShell}]
+        fields:
+          - {path: EventDetail/TypeId, value: Process-PowerShellCommand}
+          - {path: EventDetail/Description, value: A PowerShell command was run}
+          - {path: EventDetail/Process/Action, value: Execute}
+          - {path: EventDetail/Process/Type, value: Application}
+          - {path: EventDetail/Process/Command, field: host_application}
+          - {path: EventDetail/Process/Arguments, field: command}
+          - {path: EventDetail/Process/Data, data_name: event_code, field: event_code}
+      - name: transfer started
+        when: [{field: event_code, equals: 59@Microsoft-Windows-Bits-Client}]
+        fields:
+          - {path: EventDetail/TypeId, value: View-TransferJobStarted}
+          - {path: EventDetail/Description, value: A BITS transfer job started downloading a URL}
+          - {path: EventDetail/View/Resource/URL, field: url}
+          - {path: EventDetail/View/Data, data_name: event_code, field: event_code}
+          - {path: EventDetail/View/Data, data_name: job, field: job}
+      - name: transfer finished
+        when: [{field: event_code, equals: 60@Microsoft-Windows-Bits-Client}]
+        fields:
+          - {path: EventDetail/TypeId, value: View-TransferJobFinished}
+          - {path: EventDetail/Description, value: A BITS transfer job finished downloading a URL}
+          - {path: EventDetail/View/Resource/URL, field: url}
+          - {path: EventDetail/View/Data, data_name: event_code, field: event_code}
+          - {path: EventDetail/View/Data, data_name: job, field: job}
+          - {path: EventDetail/View/Data, data_name: bytes, field: bytes}
+      - name: other
+        catch_all: true
+        allow_unknown: Windows events no one has explained yet, kept as Unknown with their fields
+        fields:
+          - {path: EventDetail/TypeId, value: Unknown}
+          - {path: EventDetail/Unknown/Data, data_name: event_code, field: event_code}

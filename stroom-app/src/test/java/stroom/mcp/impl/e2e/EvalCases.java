@@ -31,10 +31,14 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /// The evaluation set (the `eval` resources, a YAML file a case): each case's sample, request, reference solution
 /// and what its Events must hold.
@@ -123,7 +127,7 @@ final class EvalCases {
             "167_jsonl_fleetdesk_manual_100_pages", "168_kv_gatehouse_manual_300_pages",
             "169_orbis_message_catalogue_manual_564_types",
             "170_jsonl_corvane_activity_reference_two_documents", "171_jsonl_mail_relay_flat_template_objects",
-            "172_jsonl_mft_elastic_hand_committed_templates");
+            "172_jsonl_mft_elastic_hand_committed_templates", "173_jsonl_windows_elastic_index_variables");
 
     // The types of a question's columns ([#table]).
     private static final List<String> QUESTION_TYPES = List.of("text", "long", "date");
@@ -154,6 +158,9 @@ final class EvalCases {
     static final List<String> TOOL_LIMITS = List.of(MAPPING_REFUSED, CATALOGUE_REFUSED);
     // The receipt header a stream's planned create time is in, and how long before now the newest stream falls.
     private static final String RECEIVED_TIME = "ReceivedTime";
+    // What a case's index names hold in place of the index the build is given, and a variable in an index name.
+    private static final String INDEX_PLACEHOLDER = "<INDEX>";
+    private static final Pattern INDEX_VARIABLE = Pattern.compile("\\{([^{}]+)}");
     private static final long NEWEST_BEFORE_NOW_MS = 1_000L;
     // The Secret Server export is made of case 35's records.
     private static final String SECRET_SERVER_KINDS = "35_xml_fragments_secretserver_messages";
@@ -279,12 +286,102 @@ final class EvalCases {
     }
 
     /// How a build case indexes into Elasticsearch (`reference.elastic_index`: `naming_choice`, the user's answer in
-    /// the naming form; `convention`; `custom_namespaces`), for its reference ([AbstractEvalTest#elasticIndex]).
+    /// the naming form; `convention`; `custom_namespaces`; optionally `index_name` and `index_variables`, an index
+    /// named per event ([#referenceIndexName]); `field_changes`, fields computed by value expressions; and
+    /// `template_from_plan`, the template built from the field plan alone), for its reference
+    /// ([AbstractEvalTest#elasticIndex]).
     ///
     /// @param evalCase The case.
     /// @return The spec, empty for a case indexing into Lucene.
     static Map<String, Object> elasticIndex(final Map<String, Object> evalCase) {
         return map(map(evalCase.get("reference")).get("elastic_index"));
+    }
+
+    /// The index name a build case's reference gives its index plan (`reference.elastic_index.index_name`, its
+    /// `<INDEX>` the index the build is given, e.g. `<INDEX>-{_suffix}` for a name with variables set per event
+    /// by the plan's `index_variables`), else that index itself.
+    ///
+    /// @param evalCase  The case.
+    /// @param indexName The index the build is given.
+    /// @return The name the reference's plan, indexing pipeline and Elastic Index doc are given.
+    static String referenceIndexName(final Map<String, Object> evalCase, final String indexName) {
+        return elasticIndex(evalCase).get("index_name") instanceof final String named
+                ? named.replace(INDEX_PLACEHOLDER, indexName)
+                : indexName;
+    }
+
+    /// The pattern matching every concrete index an index name with variables names: each `{variable}` as `*`, as
+    /// the Elastic Index doc of such a name searches them.
+    ///
+    /// @param indexName The index name, with or without variables.
+    /// @return The pattern; the name itself where it has no variables.
+    static String indexPattern(final String indexName) {
+        return INDEX_VARIABLE.matcher(indexName).replaceAll("*");
+    }
+
+    /// Checks a build case's index name variables against its expectations: its reference's `index_name` holds
+    /// `<INDEX>`; each `{variable}` in it is one of its `index_variables` (each named once, used, with an
+    /// `otherwise`, as the plan requires); `expected.elastic_index.index_pattern` is given exactly when the name has
+    /// variables, and is its pattern; each index of `documents_by_index` is named from `<INDEX>` and matches it,
+    /// their documents adding up to the case's records.
+    ///
+    /// @param evalCase The case.
+    /// @throws IllegalStateException Where they don't agree.
+    static void checkIndexVariables(final Map<String, Object> evalCase) {
+        final Map<String, Object> spec = elasticIndex(evalCase);
+        final Map<String, Object> expected = map(map(evalCase.get("expected")).get("elastic_index"));
+        final String named = spec.get("index_name") instanceof final String given
+                ? given
+                : INDEX_PLACEHOLDER;
+        final Object id = evalCase.get("id");
+        if (!named.contains(INDEX_PLACEHOLDER)) {
+            throw new IllegalStateException(id + ": reference index_name '" + named + "' doesn't hold "
+                                            + INDEX_PLACEHOLDER);
+        }
+        final Set<String> used = new LinkedHashSet<>();
+        final Matcher matcher = INDEX_VARIABLE.matcher(named);
+        while (matcher.find()) {
+            used.add(matcher.group(1));
+        }
+        final Set<String> defined = new LinkedHashSet<>();
+        for (final Map<String, Object> variable : maps(spec.get("index_variables"))) {
+            final String name = String.valueOf(variable.get("name"));
+            if (!defined.add(name)) {
+                throw new IllegalStateException(id + ": index variable " + name + " is defined twice");
+            }
+            if (!(variable.get("otherwise") instanceof final String otherwise) || otherwise.isBlank()) {
+                throw new IllegalStateException(id + ": index variable " + name + " has no otherwise");
+            }
+        }
+        if (!used.equals(defined)) {
+            throw new IllegalStateException(id + ": index_name '" + named + "' uses variables " + used
+                                            + " but index_variables defines " + defined);
+        }
+        final String pattern = indexPattern(named);
+        final Object expectedPattern = expected.get("index_pattern");
+        if (used.isEmpty() ? expectedPattern != null : !pattern.equals(expectedPattern)) {
+            throw new IllegalStateException(id + ": expected index_pattern " + expectedPattern + ", but the "
+                                            + "reference's index_name '" + named + "' gives "
+                                            + (used.isEmpty() ? "none" : "'" + pattern + "'"));
+        }
+        final Map<String, Object> byIndex = map(expected.get("documents_by_index"));
+        if (byIndex.isEmpty()) {
+            return;
+        }
+        final Pattern matching = Pattern.compile(Pattern.quote(pattern).replace("*", "\\E.*\\Q"));
+        long documents = 0;
+        for (final Map.Entry<String, Object> entry : byIndex.entrySet()) {
+            if (!entry.getKey().startsWith(INDEX_PLACEHOLDER) || !matching.matcher(entry.getKey()).matches()) {
+                throw new IllegalStateException(id + ": documents_by_index names '" + entry.getKey() + "', which '"
+                                                + pattern + "' doesn't match");
+            }
+            documents += ((Number) entry.getValue()).longValue();
+        }
+        final Object records = map(evalCase.get("expected")).get("records");
+        if (!(records instanceof final Number count) || count.longValue() != documents) {
+            throw new IllegalStateException(id + ": documents_by_index adds up to " + documents + " documents, not "
+                                            + "the " + records + " records expected");
+        }
     }
 
     /// The example index template the case's user pastes when asked for one (`example_index_template`), as they

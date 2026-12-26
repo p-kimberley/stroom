@@ -138,6 +138,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
@@ -4037,7 +4039,13 @@ abstract class AbstractEvalTest extends AbstractE2eTest {
     /// For a case whose user has their own template committed (`own_index_template`,
     /// [EvalCases#ownIndexTemplate]), steps 2 and 3's agreement and check are left out: the template is committed by
     /// the test first, and create_processor_filter is called with template_committed_by_user, the user confirming
-    /// it in its form.
+    /// it in its form. For one whose user has no example (`template_from_plan`), step 2 builds the template from the
+    /// field plan alone (without_example) and agrees it.
+    ///
+    /// A case may name its index per event (`index_name` with variables, e.g. `<INDEX>-{_suffix}`, each defined in
+    /// `index_variables`, [EvalCases#checkIndexVariables]), given to the draft, the indexing pipeline and the Elastic
+    /// Index doc; and compute fields from their sources (`field_changes`, each field whole with its value
+    /// expression), amending the drafted plan.
     ///
     /// Skipped without an Elasticsearch node.
     ///
@@ -4062,11 +4070,18 @@ abstract class AbstractEvalTest extends AbstractE2eTest {
                 .split("_", 2)[0]);
         final String own = EvalCases.ownIndexTemplate(evalCase, indexName);
         final List<String> hand = EvalCases.handCommittedTemplates(evalCase, indexName);
-        if (example == null && own == null && hand.isEmpty()) {
+        final boolean fromPlan = Boolean.TRUE.equals(spec.get("template_from_plan"));
+        if (example == null && own == null && hand.isEmpty() && !fromPlan) {
             throw new AssertionError("An Elasticsearch case's reference pastes the case's example_index_template, "
                                      + "or the user has their own committed (own_index_template), or their cluster "
-                                     + "admin commits their own in place of the agreed one (hand_committed_templates)");
+                                     + "admin commits their own in place of the agreed one (hand_committed_templates), "
+                                     + "or the template is built from the field plan alone (template_from_plan)");
         }
+        EvalCases.checkIndexVariables(evalCase);
+        // The name the plan, pipeline and Elastic Index doc are given (with any variables set per event), and the
+        // pattern matching every concrete index it names.
+        final String planIndex = EvalCases.referenceIndexName(evalCase, indexName);
+        final String indexPattern = EvalCases.indexPattern(planIndex);
         String committed = null;
         final List<String> handCommitted = new ArrayList<>();
         try {
@@ -4077,22 +4092,33 @@ abstract class AbstractEvalTest extends AbstractE2eTest {
             // The fields named as the user chooses in the naming form: from the example they paste for "From an index
             // template", else no example asked for here.
             answering(choosing(String.valueOf(spec.get("naming_choice")), "Keep as is"));
-            final Map<String, Object> plan;
+            Map<String, Object> plan;
             try {
-                plan = map(agreed("draft_index_mapping", fromTemplate
-                        ? args("backend", "elasticsearch", "index_name", indexName, "example_template", example,
+                final Map<String, Object> draft = fromTemplate
+                        ? args("backend", "elasticsearch", "index_name", planIndex, "example_template", example,
                                 "events_stream_ids", events)
-                        : args("backend", "elasticsearch", "index_name", indexName, "convention",
+                        : args("backend", "elasticsearch", "index_name", planIndex, "convention",
                                 spec.get("convention"), "custom_namespaces", spec.get("custom_namespaces"),
-                                "events_stream_ids", events)), "plan");
+                                "events_stream_ids", events);
+                if (spec.get("index_variables") != null) {
+                    draft.put("index_variables", spec.get("index_variables"));
+                }
+                plan = map(agreed("draft_index_mapping", draft), "plan");
             } finally {
                 answering(choosing("Keep as is"));
+            }
+            // The fields the user asked for computed from their sources (value expressions), each given whole in
+            // place of the drafted field of its name.
+            if (spec.get("field_changes") != null) {
+                plan = map(agreed("draft_index_mapping", args("backend", "elasticsearch", "index_name", planIndex,
+                        "changes", Map.of("fields", spec.get("field_changes")), "events_stream_ids", events)),
+                        "plan");
             }
             final String indexingName = feed + " - Indexing";
             final String xslt = uuidOf(json("save_xslt", args("build", build, "name", indexingName,
                     "index_plan", plan)));
             final String pipeline = uuidOf(agreed("create_indexing_pipeline", args("build", build,
-                    "name", indexingName, "template_uuid", template, "xslt_uuid", xslt, "index_name", indexName,
+                    "name", indexingName, "template_uuid", template, "xslt_uuid", xslt, "index_name", planIndex,
                     "cluster_uuid", cluster.getUuid())));
             final Map<String, Object> stepped = stepSample(pipeline, events);
             if (!"clean".equals(stepped.get("verdict"))) {
@@ -4106,6 +4132,8 @@ abstract class AbstractEvalTest extends AbstractE2eTest {
                 committed = applyDevTools(node, own);
             } else if (!hand.isEmpty()) {
                 agreeCommittingTheirOwn(pipeline, plan, events, hand, node, score, handCommitted);
+            } else if (fromPlan) {
+                committed = agreeFromPlan(pipeline, plan, events, node, score);
             } else {
                 committed = agreeFromExample(pipeline, plan, events, example, node, score, !fromTemplate);
             }
@@ -4118,10 +4146,10 @@ abstract class AbstractEvalTest extends AbstractE2eTest {
             final Map<String, Object> gate = json("wait_for_processing", args("pipeline_uuid", pipeline,
                     "stream_ids", events, "expect_events", false, "filter_id", started.get("filter_id"),
                     "timeout_seconds", 10));
-            node.refresh(indexName);
+            node.refresh(indexPattern);
             final String indexDoc = uuidOf(agreed("create_index_doc", args("build", build, "backend",
                     "elasticsearch", "name", feed + " - Index", "time_field", plan.get("time_field"),
-                    "index_name", indexName, "cluster_uuid", cluster.getUuid())));
+                    "index_name", planIndex, "cluster_uuid", cluster.getUuid())));
             final Map<String, Object> verified = agreed("verify_index", args("build", build, "index_uuid", indexDoc,
                     "backend", "elasticsearch", "stream_ids", events, "expected_documents", score.events(),
                     "fields", List.of(STREAM_ID, EVENT_ID), "pipeline_uuid", pipeline));
@@ -4129,7 +4157,7 @@ abstract class AbstractEvalTest extends AbstractE2eTest {
             score.indexed(indexed);
             if (!indexed) {
                 score.problem("indexing: gate " + gate.get("gate") + " " + firstLines(String.valueOf(
-                        gate.get("problems"))) + ", " + node.count(indexName, null) + " documents, searches "
+                        gate.get("problems"))) + ", " + node.count(indexPattern, null) + " documents, searches "
                               + firstLines(String.valueOf(verified.get("checks"))));
             }
             agreed("write_documentation", args("build", build, "pipeline_uuid", pipeline, "markdown", DOC_SKELETON,
@@ -4250,7 +4278,28 @@ abstract class AbstractEvalTest extends AbstractE2eTest {
         }
         final Map<String, Object> agreedTemplate = agreed("propose_index_template", args("pipeline_uuid",
                 pipeline, "plan", plan, "events_stream_ids", events, "example_template", example));
-        final String devTools = (String) agreedTemplate.get("dev_tools");
+        return commitAndCheck(pipeline, events, (String) agreedTemplate.get("dev_tools"), node, score);
+    }
+
+    // The template built from the field plan alone (the user has no example and no index to follow), agreed in its
+    // form, committed by the user and checked. Returns the template committed.
+    private String agreeFromPlan(final String pipeline,
+                                 final Map<String, Object> plan,
+                                 final List<Long> events,
+                                 final ElasticTestNode node,
+                                 final EvalScore score) {
+        final Map<String, Object> agreedTemplate = agreed("propose_index_template", args("pipeline_uuid",
+                pipeline, "plan", plan, "events_stream_ids", events, "without_example", true));
+        return commitAndCheck(pipeline, events, (String) agreedTemplate.get("dev_tools"), node, score);
+    }
+
+    // The agreed template committed to the cluster by the user (here, the test) and confirmed with
+    // check_index_template. Returns the template committed.
+    private String commitAndCheck(final String pipeline,
+                                  final List<Long> events,
+                                  final String devTools,
+                                  final ElasticTestNode node,
+                                  final EvalScore score) {
         final String committed = applyDevTools(node, devTools);
         final Map<String, Object> checked = json("check_index_template", args("pipeline_uuid", pipeline,
                 "template", devTools, "events_stream_ids", events));
@@ -4305,7 +4354,66 @@ abstract class AbstractEvalTest extends AbstractE2eTest {
         // A build that started its index again at a new version (the old one not deleted) is scored by the newest.
         final String newest = EvalScore.newestIndexVersion(indexName, indexDocs);
         score.scoreElasticIndex(evalCase, newest, indexDocs, agreedTemplates, evalCalls(calls),
-                documentCounts(evalCase, newest));
+                documentCounts(evalCase, searchedIndices(evalCase, newest)), indexContents(evalCase, newest));
+    }
+
+    // The index or pattern a case's index is searched by: expected.elastic_index.index_pattern for an index name
+    // with variables (its <INDEX> the index the user gave), else that index.
+    private static String searchedIndices(final Map<String, Object> evalCase, final String indexName) {
+        return EvalCases.map(EvalCases.map(evalCase.get("expected")).get("elastic_index"))
+                       .get("index_pattern") instanceof final String pattern
+                ? pattern.replace("<INDEX>", indexName)
+                : indexName;
+    }
+
+    // The indices a name or pattern resolves to, each by the name it is written to: a data stream by its own name (not
+    // its backing indices), an index outside a data stream by its name.
+    private static List<String> concreteIndices(final ElasticTestNode node, final String searched) {
+        final ElasticTestNode.Response response = node.request("GET", "/_resolve/index/" + searched, null);
+        if (!response.isSuccess()) {
+            return List.of();
+        }
+        final Map<String, Object> resolved = EvalCases.map(JsonUtil.readValue(response.body(), Map.class));
+        final List<String> names = new ArrayList<>();
+        for (final Map<String, Object> index : EvalCases.maps(resolved.get("indices"))) {
+            if (index.get("data_stream") == null) {
+                names.add(String.valueOf(index.get("name")));
+            }
+        }
+        EvalCases.maps(resolved.get("data_streams")).forEach(stream -> names.add(String.valueOf(stream.get("name"))));
+        return names;
+    }
+
+    // What the indices hold, as expected.elastic_index's documents_by_index and field_values are scored: each concrete
+    // index the case's pattern (else the index name followed by anything) matches, with its documents, and each
+    // field's distinct values over the documents' sources. Nothing where the case expects neither.
+    private static EvalScore.IndexContents indexContents(final Map<String, Object> evalCase,
+                                                         final String indexName) {
+        final Map<String, Object> expected = EvalCases.map(EvalCases.map(evalCase.get("expected"))
+                .get("elastic_index"));
+        final Map<String, Object> fields = EvalCases.map(expected.get("field_values"));
+        if (EvalCases.map(expected.get("documents_by_index")).isEmpty() && fields.isEmpty()) {
+            return EvalScore.IndexContents.NONE;
+        }
+        final ElasticTestNode node = ElasticTestNode.getOrSkip();
+        final String searched = expected.get("index_pattern") == null
+                ? indexName + "*"
+                : searchedIndices(evalCase, indexName);
+        node.refresh(searched);
+        final Map<String, Long> byIndex = new TreeMap<>();
+        for (final String name : concreteIndices(node, searched)) {
+            byIndex.put(name, node.count(name, null));
+        }
+        final Map<String, Set<String>> values = new LinkedHashMap<>();
+        fields.keySet().forEach(field -> values.put(field, new TreeSet<>()));
+        if (!byIndex.isEmpty()) {
+            final Map<String, Object> found = EvalCases.map(JsonUtil.readValue(node.search(searched,
+                    "{\"size\": 1000}").toString(), Map.class));
+            for (final Map<String, Object> hit : EvalCases.maps(EvalCases.map(found.get("hits")).get("hits"))) {
+                values.forEach((field, held) -> held.addAll(EvalScore.sourceValues(hit.get("_source"), field)));
+            }
+        }
+        return new EvalScore.IndexContents(byIndex, values);
     }
 
     // The ERROR, FATAL and WARN lines of the Error streams a processing round wrote, up to a limit a stream.

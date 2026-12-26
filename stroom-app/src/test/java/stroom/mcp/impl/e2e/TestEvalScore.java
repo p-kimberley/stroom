@@ -4105,6 +4105,73 @@ class TestEvalScore {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void anElasticBuildNamedPerEventIsScoredOnItsPatternEachIndexAndTheValuesItsDocumentsHold() {
+        final Map<String, Object> byIndex = new LinkedHashMap<>();
+        byIndex.put("<INDEX>-rs", 4);
+        byIndex.put("<INDEX>-std", 6);
+        final Map<String, Object> values = new LinkedHashMap<>();
+        values.put("url.original", List.of("https://a.example/x"));
+        values.put("event.code", List.of("4104", "59"));
+        final Map<String, Object> evalCase = expecting(Map.of("elastic_index", Map.of("index_pattern", "<INDEX>-*",
+                "time_field", "@timestamp", "documents_by_index", byIndex, "field_values", values)));
+        final List<Map<String, Object>> docs = List.of(Map.of("type", "ElasticIndex", "name", "F",
+                "index_name", "win-*", "time_field", "@timestamp"));
+        final EvalScore.IndexContents held = new EvalScore.IndexContents(Map.of("win-rs", 4L, "win-std", 6L,
+                "win-other", 0L), Map.of("url.original", Set.of("https://a.example/x"), "event.code",
+                Set.of("59", "4104")));
+
+        final EvalScore passing = new EvalScore("c");
+        passing.scoreElasticIndex(evalCase, "win", docs, List.of(), List.of(), Map.of(), held);
+        assertThat((List<String>) passing.toMap().get("problems")).isEmpty();
+
+        // One index for every event, the doc naming a concrete index, the URLs as given and the compound code kept.
+        final EvalScore failing = new EvalScore("c");
+        failing.scoreElasticIndex(evalCase, "win", List.of(Map.of("type", "ElasticIndex", "name", "F",
+                "index_name", "win-std", "time_field", "@timestamp")), List.of(), List.of(), Map.of(),
+                new EvalScore.IndexContents(Map.of("win-std", 10L, "win", 2L), Map.of("url.original",
+                        Set.of("https://A.example/X"), "event.code", Set.of("4104@Microsoft-Windows-PowerShell",
+                                "59"))));
+        assertThat((List<String>) failing.toMap().get("problems")).containsExactly(
+                "time field: the Elastic Index doc's time field is [], not @timestamp",
+                "documents in win-rs: index 'win-rs' holds 0 document(s), expected 4",
+                "documents in win-std: index 'win-std' holds 10 document(s), expected 6",
+                "no documents elsewhere: indices the case doesn't expect hold documents: {win=2}",
+                "values of url.original: the documents hold url.original [https://A.example/X], expected exactly "
+                + "[https://a.example/x]",
+                "values of event.code: the documents hold event.code [4104@Microsoft-Windows-PowerShell, 59], "
+                + "expected exactly [4104, 59]",
+                "elastic index doc: no Elastic Index doc in the build names index 'win-*' (they name [win-std])");
+
+        // Nothing read from the indices (the index never made): every index and field said so.
+        final EvalScore unread = new EvalScore("c");
+        unread.scoreElasticIndex(evalCase, "win", docs, List.of(), List.of(), Map.of());
+        assertThat((List<String>) unread.toMap().get("problems")).containsExactly(
+                "documents in win-rs: index 'win-rs' holds 0 document(s), expected 4",
+                "documents in win-std: index 'win-std' holds 0 document(s), expected 6",
+                "values of url.original: the documents hold url.original [], expected exactly [https://a.example/x]",
+                "values of event.code: the documents hold event.code [], expected exactly [4104, 59]");
+    }
+
+    @Test
+    void aSourcesValuesAreReadThroughObjectsDottedKeysAndArrays() {
+        final Map<String, Object> source = Map.of(
+                "url", Map.of("original", "https://a.example/x"),
+                "url.domain", "a.example",
+                "event", List.of(Map.of("code", 4104), Map.of("code", "59")),
+                "file", Map.of("path", List.of("c:\\a", "c:\\b"), "hash", Map.of("md5", "x")));
+
+        assertThat(EvalScore.sourceValues(source, "url.original")).containsExactly("https://a.example/x");
+        assertThat(EvalScore.sourceValues(source, "url.domain")).containsExactly("a.example");
+        assertThat(EvalScore.sourceValues(source, "event.code")).containsExactly("4104", "59");
+        assertThat(EvalScore.sourceValues(source, "file.path")).containsExactly("c:\\a", "c:\\b");
+        // An object is no value, nor is a field the source doesn't hold.
+        assertThat(EvalScore.sourceValues(source, "file.hash")).isEmpty();
+        assertThat(EvalScore.sourceValues(source, "user.name")).isEmpty();
+        assertThat(EvalScore.sourceValues(null, "url.original")).isEmpty();
+    }
+
+    @Test
     void anElasticBuildWithNoTemplateAgreedFromAnExampleIsSaidSo() {
         final Map<String, Object> evalCase = expecting(Map.of("elastic_index", Map.of("template", Map.of(
                 "from_example", true, "field_style", Map.of("keyword", Map.of("ignore_above", 512))))));

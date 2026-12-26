@@ -215,7 +215,7 @@ class TestReprocessStreamsTool {
 
     @ParameterizedTest
     @MethodSource("bounds")
-    void reprocessingIsBoundedToTenStreamsItAlreadyProcessed(final List<Long> ids, final String message) {
+    void reprocessingIsBoundedToAWholeSetOfStreamsItAlreadyProcessed(final List<Long> ids, final String message) {
         translationInBuild();
         w.idFilter("p1", 3, 5);
 
@@ -224,6 +224,40 @@ class TestReprocessStreamsTool {
         assertThat(result.isError()).isTrue();
         assertThat(result.text()).contains(message);
         assertThat(w.created).isEmpty();
+    }
+
+    @Test
+    void aWholeWindowOfStreamsIsReprocessedByOneFilterOnOneApproval() {
+        // A survey window of 289 streams: one call, one form, one filter selecting them all, a few processed at a
+        // time by its task limit (rather than about 30 calls of 10, each its own form).
+        translationInBuild();
+        final long[] ids = LongStream.rangeClosed(101, 389).toArray();
+        for (final long id : ids) {
+            w.stream(id, "ACME", "Raw Events", null, null);
+        }
+        w.idFilter("p1", 3, ids);
+
+        final Gated gated = reprocessed(Map.of("stream_ids", LongStream.of(ids).boxed().toList()));
+
+        assertThat(gated.statuses()).containsExactly("needs_approval");
+        assertThat(String.valueOf(gated.gates().getFirst().get("summary")))
+                .startsWith("Create processor filter and reprocess 289 stream(s) with");
+        // The form says the set, not each of its ids.
+        assertThat(TestCreateProcessorFilterTool.details(gated.gates().getFirst()).get("streams"))
+                .isEqualTo("289 streams, ids 101 to 389 (first: 101, 102, 103, 104, 105, ...)");
+        assertThat(w.created).hasSize(1);
+        assertThat(ProcessorFilterWrites.selectedIds(w.lastExpression())).hasSize(289).contains(101L, 389L);
+        assertThat(w.created.getLast().getMaxProcessingTasks()).isEqualTo(4);
+        assertThat(w.created.getLast().isEnabled()).isTrue();
+        assertThat(gated.result().get("filter_id")).isEqualTo(9);
+    }
+
+    @Test
+    void theApprovalListsEachStreamOfASmallSet() {
+        assertThat(ReprocessStreamsTool.streamsSaid(LongStream.rangeClosed(1, ReprocessStreamsTool.SHOWN_STREAMS)
+                .boxed().toList())).isEqualTo(LongStream.rangeClosed(1, 10).boxed().toList());
+        assertThat(ReprocessStreamsTool.streamsSaid(List.of(9L, 3L, 11L, 1L, 5L, 7L, 2L, 4L, 6L, 8L, 10L)))
+                .isEqualTo("11 streams, ids 1 to 11 (first: 1, 2, 3, 4, 5, ...)");
     }
 
     @Test
@@ -438,7 +472,8 @@ class TestReprocessStreamsTool {
 
     static Stream<Arguments> bounds() {
         return Stream.of(
-                Arguments.of(LongStream.rangeClosed(1, 11).boxed().toList(), "Give 1 to 10 streams"),
+                Arguments.of(LongStream.rangeClosed(1, 1_001).boxed().toList(), "Give 1 to 1000 streams, every "
+                                                                                 + "stream of the set in one call"),
                 Arguments.of(List.of(5L, 7L), "[7] have not been processed"));
     }
 

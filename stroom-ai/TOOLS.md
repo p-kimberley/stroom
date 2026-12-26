@@ -7446,10 +7446,12 @@ build's own Lucene index needs Manage Index Shards; unlocked by View Data (as `c
 itself · chat group processing · Classes: `ReprocessStreamsTool`, `ProcessorFilterWrites`, `ProcessingSources`,
 `ProcessingApprovals`, `IndexingRuns`, `IndexTemplateAgreements`
 
-Processes up to 10 streams again through a pipeline in a build after a change, up to
-`stroom.ai.builds.maxProcessingTasks` tasks at once, with a new filter
-selecting them by id (made as `create_processor_filter` makes one). As for `create_processor_filter`, the
-pipeline's current code must have a recorded clean step (`CreateProcessorFilterTool.steppedClean`, over
+Processes streams again through a pipeline in a build after a change: a whole set in one call (up to 1,000,
+`AiSamplingConfig.DEFAULT_SURVEY_MAX_STREAMS`, as many as a survey reads by default), with one new filter selecting
+them by id (made as `create_processor_filter` makes one) and one approval, Stroom processing them one task a stream,
+up to `stroom.ai.builds.maxProcessingTasks` tasks at once. The approval lists the streams when there are at most 10,
+else says how many, the lowest and highest id and the first 5 (`ReprocessStreamsTool.streamsSaid`).
+As for `create_processor_filter`, the pipeline's current code must have a recorded clean step (`CreateProcessorFilterTool.steppedClean`, over
 `BuildRecords.steppedClean`; code that can't be read counts as not stepped): a change to its XSLT or converter since
 the last clean step needs stepping again first. The description says so, so that streams aren't
 reprocessed through code never stepped.
@@ -7469,8 +7471,8 @@ production Elasticsearch index is refused first, as in `create_processor_filter`
 Once approved, it records the pipeline's indexing code (`IndexingCode`, `indexed_with`) as what the index was written
 with, so `create_processor_filter`'s further runs of new Events add to it while that code is unchanged.
 
-* **Arguments**: `pipeline_uuid`, `stream_ids` (required; 1 to 10), `source_pipeline_uuid`, `index_dropped`,
-  `template_committed_by_user`.
+* **Arguments**: `pipeline_uuid`, `stream_ids` (required; 1 to 1,000, the whole set in one call),
+  `source_pipeline_uuid`, `index_dropped`, `template_committed_by_user`.
 * **Returns**: `filter_id`, `pipeline`, `streams`, `max_tasks`, `enabled`, a hint, `next`; for a disabled
   filter what the user does first, as user actions (a filter's button, Elasticsearch requests shown for the
   cluster admin to copy); or a `drop_first` or `index_exists` reply. When the build has
@@ -7481,8 +7483,8 @@ with, so `create_processor_filter`'s further runs of new Events add to it while 
   are written, with no create_processor_filter for them, and the index keeps the replaced Events' documents, which
   searches don't show (`IndexingHolds.runningIndexing`).
 * **Refuses**: no `pipeline_uuid`; a pipeline not the tools' own in a build (promoted pipelines too: reprocessing
-  production data is the user's); 0 or more than 10 streams (`Give 1 to 10 streams per call`); streams the pipeline
-  hasn't processed (`use create_processor_filter`); no clean step of the current code (`... has no clean step of its
+  production data is the user's); 0 or more than 1,000 streams (`Give 1 to 1000 streams, every stream of the set in
+  one call`); streams the pipeline hasn't processed (`use create_processor_filter`); no clean step of the current code (`... has no clean step of its
   current code recorded: step_sample (or step_records) over the streams until the verdict is clean, then
   reprocess`); feeds outside the build; streams older than their feed; the source and template checks; an
   Elasticsearch run while no index template matching the index is on the cluster, naming the template to commit, as
@@ -11153,7 +11155,7 @@ is reported with its error, not allowed to hide the others.
     stream logged without a number, and none found). The log's numbers count from 1; examples are given from 0, as
     step_records takes them.
   * **Reprocessing advice**, by where the pipeline is and how many streams: in a build and at most 200 affected,
-    reprocess_streams (at most 10 a call, each approved); in a build with more, the user processes them in
+    reprocess_streams (all in one call, approved once); in a build with more, the user processes them in
     production after promotion; in production, exactly the affected streams when few, else a processor filter on
     the feed's Raw Events in the affected time window (every stream in it, affected or not; Stroom supersedes their
     Events), which every follow-on pipeline then takes again.

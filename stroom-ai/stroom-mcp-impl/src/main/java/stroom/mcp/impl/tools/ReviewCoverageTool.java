@@ -824,8 +824,8 @@ class ReviewCoverageTool extends AbstractBuiltInTool {
         final boolean many = affectedIds.size() > EXACT_LIMIT || more != null;
         final String reprocess;
         if (inBuild && !many) {
-            reprocess = "reprocess_streams with the affected raw streams, at most 10 a call: each call asks the "
-                        + "user's approval";
+            reprocess = "reprocess_streams with the affected raw streams, all in one call: the user approves them "
+                        + "once";
         } else if (inBuild) {
             reprocess = "Too many affected streams to reprocess one by one in a build: the user processes them "
                         + "again in production once the change is promoted";

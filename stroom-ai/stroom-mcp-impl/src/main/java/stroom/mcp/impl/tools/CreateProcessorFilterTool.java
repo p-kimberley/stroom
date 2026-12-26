@@ -655,8 +655,7 @@ class CreateProcessorFilterTool extends AbstractBuiltInTool {
         final List<Long> done = filterWrites.alreadyProcessed(ref, streamIds);
         if (!done.isEmpty()) {
             throw new ToolRefusal("Pipeline '" + pipeline.getName() + "' has already processed stream(s) "
-                                  + ToolText.repr(done) + ": use reprocess_streams (at most "
-                                  + ProcessorFilterWrites.MAX_REPROCESS_STREAMS + " per call)");
+                                  + ToolText.repr(done) + ": use reprocess_streams, giving them all in one call");
         }
         return new Scope(ProcessorFilterWrites.anyOf(streamIds), "streams " + ToolText.repr(streamIds),
                 filterWrites.buildMaxTasks(), null, null);

@@ -18,6 +18,7 @@ package stroom.mcp.impl.tools;
 
 import stroom.ai.impl.AiBuildsConfig;
 import stroom.ai.impl.AiConfig;
+import stroom.ai.impl.AiSamplingConfig;
 import stroom.ai.impl.tools.ToolRefusal;
 import stroom.ai.impl.tools.ToolSession;
 import stroom.ai.impl.tools.documents.DocumentAccess;
@@ -75,8 +76,10 @@ import java.util.regex.Pattern;
 /// Process action make them: the user needs the Manage Processors permission and View on the pipeline.
 class ProcessorFilterWrites {
 
-    /// The most streams reprocessed in one call.
-    static final int MAX_REPROCESS_STREAMS = 10;
+    /// The most streams reprocessed in one call: a build's whole set at once, as many as a survey reads by default,
+    /// approved once and selected by one filter. How many are processed at a time is the filter's task limit
+    /// ([#buildMaxTasks()]), not this.
+    static final int MAX_REPROCESS_STREAMS = AiSamplingConfig.DEFAULT_SURVEY_MAX_STREAMS;
     /// The task limit of a feed-wide filter.
     static final int MAX_FEED_FILTER_TASKS = 2;
     /// The priority a filter is given unless the call says otherwise.

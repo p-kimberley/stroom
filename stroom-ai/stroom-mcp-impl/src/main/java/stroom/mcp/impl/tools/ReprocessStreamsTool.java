@@ -45,9 +45,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
-/// `reprocess_streams` - processes streams again through a pipeline under development, after changing it, at most
-/// [ProcessorFilterWrites#MAX_REPROCESS_STREAMS] a call, one task a stream, up to
-/// [ProcessorFilterWrites#buildMaxTasks()] at once.
+/// `reprocess_streams` - processes streams again through a pipeline under development, after changing it: a whole set
+/// in one call (at most [ProcessorFilterWrites#MAX_REPROCESS_STREAMS]), approved once, one task a stream, up to
+/// [ProcessorFilterWrites#buildMaxTasks()] at once, so Stroom works through a large set a few streams at a time.
 ///
 /// A new filter on the pipeline selects the streams by id, made through Stroom's processor filter service as the
 /// user, as the data browser's Process action makes one with the pipeline chosen; Stroom marks the pipeline's
@@ -58,6 +58,10 @@ class ReprocessStreamsTool extends AbstractBuiltInTool {
 
     static final String PIPELINE_UUID_ARG = "pipeline_uuid";
     static final String STREAM_IDS_ARG = "stream_ids";
+    /// The most streams the approval lists one by one; more are said by their count, ids and the first few.
+    static final int SHOWN_STREAMS = 10;
+    // The first streams named of a set too large to list.
+    private static final int FIRST_SHOWN = 5;
 
     private final ProcessorFilterWrites filterWrites;
     private final ProcessingSources sources;
@@ -142,9 +146,10 @@ class ReprocessStreamsTool extends AbstractBuiltInTool {
         return ToolDefinition.builder(toolName())
                 .description(BuildPlan.onboardingLabel(ToolName.REPROCESS_STREAMS.id())
                              + "Process streams again through a pipeline under development, after changing it and "
-                             + "stepping it clean (its current code, as create_processor_filter needs). At "
-                             + "most " + ProcessorFilterWrites.MAX_REPROCESS_STREAMS + " streams per call, one "
-                             + "task a stream, several side by side. Stroom marks the pipeline's earlier outputs for "
+                             + "stepping it clean (its current code, as create_processor_filter needs). Give every "
+                             + "stream of the set in one call (up to " + ProcessorFilterWrites.MAX_REPROCESS_STREAMS
+                             + "): one filter and one approval, one task a stream, a few side by side. Stroom marks "
+                             + "the pipeline's earlier outputs for "
                              + "these streams deleted once the new ones are written; pass the returned filter_id to "
                              + "wait_for_processing so only the new outputs count. An events (or records) or "
                              + "indexing pipeline: the user approves it in a form, then its filter is created "
@@ -160,7 +165,7 @@ class ReprocessStreamsTool extends AbstractBuiltInTool {
                 .parameters(ObjectSchema.builder()
                         .addStringProperty(PIPELINE_UUID_ARG, "A pipeline the agent built, after a change.")
                         .addProperty(STREAM_IDS_ARG, nonEmptyStreamIdsSchema("Streams it already processed, to process "
-                                                                       + "again."))
+                                                                       + "again: all of them in one call."))
                         .addStringProperty(CreateProcessorFilterTool.SOURCE_PIPELINE_UUID_ARG,
                                 CreateProcessorFilterTool.SOURCE_PIPELINE_DESCRIPTION)
                         .addBooleanProperty(CreateProcessorFilterTool.INDEX_DROPPED_ARG,
@@ -223,7 +228,8 @@ class ReprocessStreamsTool extends AbstractBuiltInTool {
         final List<Long> streamIds = StartOnboardingTool.streamIds(call, STREAM_IDS_ARG);
         final int limit = ProcessorFilterWrites.MAX_REPROCESS_STREAMS;
         if (streamIds.isEmpty() || streamIds.size() > limit) {
-            throw new ToolRefusal("Give 1 to " + limit + " streams per call; order more once these finish");
+            throw new ToolRefusal("Give 1 to " + limit + " streams, every stream of the set in one call: the user "
+                                  + "approves them once");
         }
         final Set<Long> done = Set.copyOf(filterWrites.alreadyProcessed(ref, streamIds));
         final List<Long> fresh = streamIds.stream().filter(id -> !done.contains(id)).toList();
@@ -268,7 +274,7 @@ class ReprocessStreamsTool extends AbstractBuiltInTool {
         // details. The task limit is a build's own, never the user's to decide, so it isn't said.
         testIndexes.forEach(test -> details.put("indexes into", "test index " + test.name() + " in the build, not "
                                                                 + "the production index " + test.productionName()));
-        details.put("streams", streamIds);
+        details.put("streams", streamsSaid(streamIds));
         // Filters outside the build that would take what this processing writes into a feed: the user's to change or
         // not, in Stroom.
         final List<String> legacy = legacyFiltersProvider == null
@@ -419,6 +425,20 @@ class ReprocessStreamsTool extends AbstractBuiltInTool {
                + "index the new Events (the plan's next step: create_processor_filter on the indexing pipeline "
                + "with the new Events stream ids, dropping the index first, then wait_for_processing and "
                + "verify_index).";
+    }
+
+    /// The streams as the approval says them: each one, up to [#SHOWN_STREAMS]; past that their count, lowest and
+    /// highest id and the first few, so the form stays short however large the set.
+    ///
+    /// @param streamIds The streams to process again.
+    /// @return The ids, or a line saying them.
+    static Object streamsSaid(final List<Long> streamIds) {
+        if (streamIds.size() <= SHOWN_STREAMS) {
+            return streamIds;
+        }
+        final List<Long> sorted = streamIds.stream().sorted().toList();
+        return streamIds.size() + " streams, ids " + sorted.getFirst() + " to " + sorted.getLast() + " (first: "
+               + String.join(", ", sorted.subList(0, FIRST_SHOWN).stream().map(String::valueOf).toList()) + ", ...)";
     }
 
     private static Map<String, Object> result(final ProcessorFilter created,

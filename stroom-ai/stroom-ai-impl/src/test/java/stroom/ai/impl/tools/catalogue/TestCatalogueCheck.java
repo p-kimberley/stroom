@@ -1283,6 +1283,30 @@ class TestCatalogueCheck {
         assertThat(CatalogueCheck.check(catalogue, sample, null).counts()).isNotEmpty();
     }
 
+    @Test
+    void aConditionOnAKeyThePairsEntryDoesNotReadSaysToAddItToTheEntrysKeys() {
+        // The records' message writes dashed pairs; the pairs entry reads only the keys every record shows, so the
+        // failed login's Failure_reason is no field yet, though the records spell it so.
+        final TranslationMapping reading = TranslationMapping.parse(Map.of("input", "json", "pairs",
+                List.of(Map.of("field", "message", "style", "dashed", "keys", List.of("User", "Client_ip"))),
+                "events", List.of(Map.of("name", "r", "fields", List.of()))));
+        final List<String> lines = List.of(
+                ToolJson.dumps(Map.of("message", "User jo - Client_ip 10.0.0.1 - Browser_type Firefox")),
+                ToolJson.dumps(Map.of("message", "User ivo.marsh - Client_ip 10.0.0.9 - Failure_reason \"User does "
+                                                 + "not exist\" - Browser Mozilla/5.0 (Macintosh)")));
+        final EventType failed = type("Logon-Failed", "Logon failed", EventType.AGENT_KNOWLEDGE,
+                way(equalsTo("Failure_reason", "User does not exist")));
+
+        final List<String> said = said(CatalogueCheck.check(new Catalogue(List.of(failed), null, Catalogue.Scope.NONE),
+                CatalogueSample.read(reading, String.join("\n", lines), null, LocalCheck.JSON_PARSER_CUT, null),
+                null));
+
+        assertThat(said).containsExactly("Logon-Failed#0: Failure_reason is a key in 'message' (1 record(s)) that the "
+                                         + "mapping's pairs entry on 'message' doesn't read, as it isn't among that "
+                                         + "entry's keys: add 'Failure_reason' to its keys and Failure_reason is a "
+                                         + "field of its own");
+    }
+
     private static CatalogueCheckResult check(final Catalogue catalogue, final List<String> lines) {
         return CatalogueCheck.check(catalogue, CatalogueSample.read(READING, String.join("\n", lines), null,
                 LocalCheck.JSON_PARSER_CUT, null), null);

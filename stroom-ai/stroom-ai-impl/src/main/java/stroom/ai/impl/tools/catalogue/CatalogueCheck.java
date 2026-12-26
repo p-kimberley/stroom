@@ -32,7 +32,11 @@ import stroom.ai.impl.tools.draft.CutSourceTypes;
 import stroom.ai.impl.tools.draft.LocalCheck;
 import stroom.ai.impl.tools.draft.SourceNotes;
 import stroom.ai.impl.tools.generation.Condition;
+import stroom.ai.impl.tools.generation.Extraction;
+import stroom.ai.impl.tools.generation.KeyValuePairs;
 import stroom.ai.impl.tools.generation.MappingFacts;
+import stroom.ai.impl.tools.generation.PairMap;
+import stroom.ai.impl.tools.generation.Pairs;
 import stroom.ai.impl.tools.generation.XPathText;
 import stroom.ai.impl.tools.query.FieldMatches;
 import stroom.ai.impl.tools.sample.JsonFieldNames;
@@ -1079,6 +1083,10 @@ public final class CatalogueCheck {
                 return "no record was read from the sample (" + index.sample().unread() + "), so the field " + field
                        + " can't be checked: read the records as the build's text converter reads them";
             }
+            final Optional<String> unreadKey = unreadPairsKey(field);
+            if (unreadKey.isPresent()) {
+                return unreadKey.get();
+            }
             final String last = lastName(field);
             final Set<String> names = new LinkedHashSet<>(index.fieldNames());
             names.addAll(index.extractedHeldNames());
@@ -1090,6 +1098,47 @@ public final class CatalogueCheck {
                     ? ""
                     : " (the records have " + String.join(", ", close) + ")") + ": " + heldJsonAbove(field)
                     .orElse("name a field as the records spell it");
+        }
+
+        // A field that is a key in the text a pairs entry reads, though not among that entry's keys (a draft leaves out
+        // the keys only one record shows, so a rare kind's keys are often missing): that adding the key to the entry
+        // makes it a field, rather than that no record has it. Empty when no pairs entry's text holds it as a key.
+        private Optional<String> unreadPairsKey(final String field) {
+            for (final Extraction extraction : index.sample().reading().extract()) {
+                final KeyValuePairs pairs = extraction.pairs();
+                if (pairs == null || pairs.field() == null || pairs.fieldNames().contains(field)) {
+                    continue;
+                }
+                String key = null;
+                int records = 0;
+                for (int n = 0; n < index.size(); n++) {
+                    final String found = keyNaming(PairMap.read(index.text(n, pairs.field()), pairs.style()), field);
+                    if (found != null) {
+                        key = found;
+                        records++;
+                    }
+                }
+                if (key != null) {
+                    return Optional.of(field + " is a key in '" + pairs.field() + "' (" + records + " record(s)) that "
+                                       + "the mapping's pairs entry on '" + pairs.field() + "' doesn't read, as it "
+                                       + "isn't among that entry's keys: add '" + key + "' to its keys and " + field
+                                       + " is a field of its own");
+                }
+            }
+            return Optional.empty();
+        }
+
+        // The key, as the text writes it, whose value is the field (named as a pairs entry names a key's value:
+        // 'Source IP' gives Source_IP), with a value in the pairs read; null when none is.
+        private static String keyNaming(final Map<String, List<String>> read, final String field) {
+            for (final Map.Entry<String, List<String>> pair : read.entrySet()) {
+                final String key = pair.getKey();
+                if ((key.equals(field) || Pairs.occurrenceName(key, 1).equals(field))
+                    && pair.getValue().stream().anyMatch(value -> value != null && !value.isBlank())) {
+                    return key;
+                }
+            }
+            return null;
         }
 
         // A field below one holding JSON text the reading doesn't read keys from (a message holding JSON in a few

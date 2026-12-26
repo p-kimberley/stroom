@@ -6200,7 +6200,10 @@ is **recognised**. The agent proposes them from the evidence and what it knows o
 proposal mechanically against every sampled record of the build's scope; the user confirms them. The tool holds no
 product knowledge: what a product writes is the agent's, kept as data in the source notes. A sample of which no
 record could be read says why in place of "no record has the field" (`CatalogueSample.unread`, e.g. "the sample is
-not XML a parser could read").
+not XML a parser could read"). So does a field that is a key in the text a pairs entry of the reading reads, though not
+among that entry's keys (a draft leaves out the keys only one record shows, so a rare kind's keys are often missing):
+the condition or placement naming it is refused saying the key is in that field's text and that adding it to the
+entry's keys makes it a field (`CatalogueCheck` `unreadPairsKey`, the key read by the entry's style).
 
 **Over the survey as it is** (`InputDigests`): a catalogue confirmed (`status: confirmed`) records the
 survey's kinds of event it was confirmed over (their digest and the kinds themselves); once the

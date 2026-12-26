@@ -1693,6 +1693,76 @@ class TestPlacementCheck {
         }
     }
 
+    @Test
+    void aPlacementOfAKeyThePairsEntryDoesNotReadSaysToAddItToTheEntrysKeys() {
+        // A dashed pairs text whose rarer kind has a key only its one record shows, left out of the pairs entry: the
+        // records do spell the field so, so the refusal says how to read it, not that no record has it.
+        final EventType failed = pairsType(placement("Outcome/Description", "Failure_reason"));
+
+        final List<String> said = said(CatalogueCheck.check(catalogue(failed), dashedPairsSample(), SCHEMA)
+                .problems());
+
+        assertThat(said).anySatisfy(problem -> assertThat(problem)
+                .contains("placement 'Outcome/Description'")
+                .contains("Failure_reason is a key in 'message' (1 record(s)) that the mapping's pairs entry on "
+                          + "'message' doesn't read")
+                .contains("add 'Failure_reason' to its keys and Failure_reason is a field of its own"));
+        assertThat(said).noneSatisfy(problem -> assertThat(problem).contains("no record has the field"));
+    }
+
+    @Test
+    void aPlacementOfAFieldNoPairsTextHoldsIsStillRefusedAsNoRecordHavingIt() {
+        final EventType failed = pairsType(placement("Outcome/Description", "Failure_cause"));
+
+        final List<String> said = said(CatalogueCheck.check(catalogue(failed), dashedPairsSample(), SCHEMA)
+                .problems());
+
+        assertThat(said).anySatisfy(problem -> assertThat(problem)
+                .contains("placement 'Outcome/Description'", "no record has the field Failure_cause"));
+        assertThat(said).noneSatisfy(problem -> assertThat(problem).contains("is a key in"));
+    }
+
+    @Test
+    void aPlacementOfAKeyThePairsEntryReadsIsAccepted() {
+        final EventType failed = pairsType(placement("Outcome/Description", "Client_ip"));
+
+        final List<String> said = said(CatalogueCheck.check(catalogue(failed), dashedPairsSample(), SCHEMA)
+                .problems());
+
+        assertThat(said).noneSatisfy(problem -> assertThat(problem).contains("Client_ip"));
+    }
+
+    // Login records whose message writes dashed pairs, read by a pairs entry with the keys every record shows; the one
+    // failed login's Failure_reason and Browser are not among them.
+    private static CatalogueSample dashedPairsSample() {
+        final TranslationMapping reading = TranslationMapping.parse(Map.of("input", "json", "pairs",
+                List.of(Map.of("field", "message", "style", "dashed", "keys", List.of("User", "Client_ip"))),
+                "events", List.of(Map.of("name", "r", "fields", List.of()))));
+        final List<String> lines = new ArrayList<>();
+        for (int n = 0; n < 3; n++) {
+            lines.add(ToolJson.dumps(Map.of("kind", "LOGIN", "message", "User jo" + n + " - Client_ip 10.0.0." + n
+                                                                        + " - Browser_type Firefox")));
+        }
+        lines.add(ToolJson.dumps(Map.of("kind", "LOGIN_FAILED", "message", "User ivo.marsh - Client_ip 10.0.0.9 - "
+                                                                           + "Failure_reason \"User does not exist\" "
+                                                                           + "- Browser Mozilla/5.0 (Macintosh)")));
+        return CatalogueSample.read(reading, String.join("\n", lines), null, LocalCheck.JSON_PARSER_CUT, null);
+    }
+
+    private static EventType pairsType(final Map<String, Object> placement) {
+        return EventType.builder()
+                .typeId("Logon-Failed")
+                .title("Logon failed")
+                .eventDetail("Authenticate")
+                .recognisedBy(List.of(Way.read(new ModelReader(), Map.of("when", List.of(Map.of("field", "kind",
+                        "equals", "LOGIN_FAILED"))), List.of())))
+                .basis(EventType.AGENT_KNOWLEDGE)
+                .confidence("high")
+                .status(EventType.PROPOSED)
+                .placements(List.of(placement(placement)))
+                .build();
+    }
+
     private static CatalogueCheckResult check(final EventType... types) {
         return CatalogueCheck.check(catalogue(types), sample(), SCHEMA);
     }
